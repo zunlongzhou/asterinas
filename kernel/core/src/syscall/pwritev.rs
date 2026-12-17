@@ -87,6 +87,10 @@ fn do_sys_pwritev(
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
 
+    if !file.access_mode().is_writable() {
+        return Err(errno!(EBADF, "the file is not opened for writing"));
+    }
+
     let user_space = ctx.user_space();
     let mut reader_array = VmReaderArray::from_user_io_vecs(&user_space, io_vec_ptr, io_vec_count)?;
 
@@ -144,6 +148,10 @@ fn do_sys_writev(
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
+
+    if !file.access_mode().is_writable() {
+        return Err(errno!(EBADF, "the file is not opened for writing"));
+    }
 
     let mut total_len = 0;
 
