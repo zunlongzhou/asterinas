@@ -19,6 +19,14 @@ pub(super) fn sys_sendmsg(
     flags: i32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    // `MSG_CMSG_COMPAT` (0x80000000) is only meaningful for the compat path.
+    // Linux rejects it on the native 64-bit path in `__sys_sendmsg` with
+    // `-EINVAL` before looking up the socket or touching the user msghdr.
+    const MSG_CMSG_COMPAT: i32 = 0x8000_0000u32 as i32;
+    if (flags & MSG_CMSG_COMPAT) != 0 {
+        return Err(errno!(EINVAL, "MSG_CMSG_COMPAT is not supported"));
+    }
+
     let user_space = ctx.user_space();
     let c_user_msghdr: CUserMsgHdr = user_space.read_val(user_msghdr_ptr)?;
     let flags = SendFlags::from_bits_truncate(flags);
