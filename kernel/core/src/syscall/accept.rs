@@ -18,7 +18,7 @@ pub(super) fn sys_accept(
 ) -> Result<SyscallReturn> {
     debug!("sockfd = {sockfd}, sockaddr_ptr = 0x{sockaddr_ptr:x}, addrlen_ptr = 0x{addrlen_ptr:x}");
 
-    do_accept(sockfd, sockaddr_ptr, addrlen_ptr, Flags::empty(), ctx)
+    do_accept(sockfd, sockaddr_ptr, addrlen_ptr, 0, ctx)
 }
 
 pub(super) fn sys_accept4(
@@ -28,10 +28,8 @@ pub(super) fn sys_accept4(
     flags: u32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
-    debug!("raw flags = 0x{:x}", flags);
-    let flags = Flags::from_bits(flags).ok_or_else(|| errno!(EINVAL, "invalid accept4 flags"))?;
     debug!(
-        "sockfd = {}, sockaddr_ptr = 0x{:x}, addrlen_ptr = 0x{:x}, flags = {:?}",
+        "sockfd = {}, sockaddr_ptr = 0x{:x}, addrlen_ptr = 0x{:x}, raw flags = 0x{:x}",
         sockfd, sockaddr_ptr, addrlen_ptr, flags
     );
 
@@ -42,12 +40,14 @@ fn do_accept(
     sockfd: RawFileDesc,
     sockaddr_ptr: Vaddr,
     addrlen_ptr: Vaddr,
-    flags: Flags,
+    raw_flags: u32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, sockfd.try_into()?);
     let socket = file.as_socket_or_err()?;
+    let flags =
+        Flags::from_bits(raw_flags).ok_or_else(|| errno!(EINVAL, "invalid accept4 flags"))?;
 
     let is_nonblocking = flags.contains(Flags::SOCK_NONBLOCK);
 
