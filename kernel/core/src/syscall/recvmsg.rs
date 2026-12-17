@@ -16,6 +16,11 @@ pub(super) fn sys_recvmsg(
     flags: i32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    const MSG_CMSG_COMPAT: i32 = 0x8000_0000u32 as i32;
+    if (flags & MSG_CMSG_COMPAT) != 0 {
+        return Err(errno!(EINVAL, "MSG_CMSG_COMPAT is not supported"));
+    }
+
     let user_space = ctx.user_space();
     let mut c_user_msghdr: CUserMsgHdr = user_space.read_val(user_msghdr_ptr)?;
     let flags = RecvFlags::from_bits_truncate(flags);
