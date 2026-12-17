@@ -26,7 +26,6 @@ pub(super) fn sys_waitid(
     ctx: &Context,
 ) -> Result<SyscallReturn> {
     // FIXME: what does rusage use for?
-    let process_filter = ProcessFilter::from_which_and_id(which, upid as _, ctx)?;
     let wait_options =
         WaitOptions::from_bits(options as u32).ok_or_else(|| errno!(EINVAL, "invalid options"))?;
 
@@ -39,6 +38,20 @@ pub(super) fn sys_waitid(
             "at least one of WSTOPPED, WCONTINUED, or WEXITED should be specified"
         ));
     }
+
+    // Linux `waitid` takes `pid_t` (`i32`) for `upid`; validate idtype-specific
+    // ranges before filtering so invalid IDs fail with `EINVAL` rather than
+    // falling through to `ECHILD`.
+    const P_PID: u64 = 1;
+    const P_PGID: u64 = 2;
+    let id_i32 = upid as i32;
+    match which {
+        P_PID if id_i32 <= 0 => return Err(errno!(EINVAL, "invalid pid for P_PID")),
+        P_PGID if id_i32 < 0 => return Err(errno!(EINVAL, "invalid pgid for P_PGID")),
+        _ => {}
+    }
+
+    let process_filter = ProcessFilter::from_which_and_id(which, upid as _, ctx)?;
 
     let wait_status = do_wait(process_filter, wait_options, ctx)?;
 
