@@ -16,6 +16,7 @@ SUBDIRS := \
 	pseudofs \
 	ramfs \
 	rename \
+	statfs \
 	statx \
 	symlink \
 	sync \
