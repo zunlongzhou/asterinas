@@ -467,6 +467,12 @@ impl Socket for UnixStreamSocket {
         message_header: MessageHeader,
         flags: SendFlags,
     ) -> Result<usize> {
+        if self.is_seqpacket() && flags.contains(SendFlags::MSG_OOB) {
+            return Err(errno!(
+                EOPNOTSUPP,
+                "out-of-band data is not supported on UNIX seqpacket sockets"
+            ));
+        }
         // TODO: Deal with flags
         if !flags.is_all_supported() {
             warn!("unsupported flags: {:?}", flags);
@@ -508,6 +514,12 @@ impl Socket for UnixStreamSocket {
         writer: &mut dyn MultiWrite,
         flags: RecvFlags,
     ) -> Result<(RecvOutput, MessageHeader)> {
+        if self.is_seqpacket() && flags.contains(RecvFlags::MSG_OOB) {
+            return Err(errno!(
+                EOPNOTSUPP,
+                "out-of-band data is not supported on UNIX seqpacket sockets"
+            ));
+        }
         // TODO: Deal with flags
         if !flags.is_all_supported() {
             warn!("unsupported flags: {:?}", flags);

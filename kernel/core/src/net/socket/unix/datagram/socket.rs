@@ -267,6 +267,12 @@ impl Socket for UnixDatagramSocket {
         message_header: MessageHeader,
         flags: SendFlags,
     ) -> Result<usize> {
+        if flags.contains(SendFlags::MSG_OOB) {
+            return Err(errno!(
+                EOPNOTSUPP,
+                "out-of-band data is not supported on UNIX datagram sockets"
+            ));
+        }
         // TODO: Deal with flags
         if !flags.is_all_supported() {
             warn!("unsupported flags: {:?}", flags);
@@ -298,6 +304,12 @@ impl Socket for UnixDatagramSocket {
         writer: &mut dyn MultiWrite,
         flags: RecvFlags,
     ) -> Result<(RecvOutput, MessageHeader)> {
+        if flags.contains(RecvFlags::MSG_OOB) {
+            return Err(errno!(
+                EOPNOTSUPP,
+                "out-of-band data is not supported on UNIX datagram sockets"
+            ));
+        }
         // TODO: Deal with flags
         if !flags.is_all_supported() {
             warn!("unsupported flags: {:?}", flags);
