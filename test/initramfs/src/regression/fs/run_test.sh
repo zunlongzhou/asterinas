@@ -139,3 +139,4 @@ fi
 ./tmpfile/tmpfile
 
 ./utimensat/utimensat
+./ramfs/mknod_invalid_type
