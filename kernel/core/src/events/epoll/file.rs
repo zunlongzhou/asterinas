@@ -12,7 +12,7 @@ use crate::{
     events::IoEvents,
     fs::{
         file::{
-            AccessMode, CreationFlags, FileCommon, FileLike, InodeHandle, StatusFlags,
+            AccessMode, CreationFlags, FileCommon, FileLike, InodeHandle, InodeType, StatusFlags,
             file_table::{FdFlags, FileDesc, get_file_fast},
         },
         pseudofs::AnonInodeFs,
@@ -74,11 +74,18 @@ impl EpollFile {
         let file = get_file_fast!(&mut file_table, fd).into_owned();
         drop(file_table);
 
+        if file.status_flags().contains(StatusFlags::O_PATH) {
+            return Err(errno!(EBADF, "the epoll target is opened with O_PATH"));
+        }
+
         // Reference: <https://elixir.bootlin.com/linux/v7.3.4/source/fs/eventpoll.c#L2650-L2652>.
         if let Some(inode_handle) = file.downcast_ref::<InodeHandle>()
-            && inode_handle.path().type_().is_directory()
+            && matches!(
+                inode_handle.path().type_(),
+                InodeType::File | InodeType::Dir
+            )
         {
-            return Err(errno!(EPERM, "the epoll target cannot be a directory"));
+            return Err(errno!(EPERM, "the epoll target does not support epoll"));
         }
 
         // A deadlock can occur if an epoll file becomes ready, wakes up other epoll files, and then
