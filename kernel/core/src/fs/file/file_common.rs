@@ -10,8 +10,8 @@ use crate::{
     fs::vfs::{notify, path::Path},
     prelude::*,
     process::{
-        self, Pid, Process, Uid,
-        posix_thread::AsPosixThread,
+        self, Pid, Process, Uid, pid_table,
+        posix_thread::{AsPosixThread, PosixThread},
         signal::{PollAdaptor, constants::SIGIO},
     },
 };
@@ -113,7 +113,7 @@ impl FileOwner {
         self.inner.lock().as_ref().map(|owner| owner.pid)
     }
 
-    pub(super) fn set(&self, file: &dyn FileLike, owner: Option<&Arc<Process>>, ctx: &Context) {
+    fn set(&self, file: &dyn FileLike, owner: Option<&Arc<Process>>, setter_thread: &PosixThread) {
         let mut owner_guard = self.inner.lock();
         *owner_guard = None;
 
@@ -121,11 +121,38 @@ impl FileOwner {
             return;
         };
 
-        let mut owner = Owner::new(process, ctx);
+        let mut owner = Owner::new(process, setter_thread);
         if file.status_flags().contains(StatusFlags::O_ASYNC) {
             owner.register_observer(file);
         }
         *owner_guard = Some(owner);
+    }
+
+    /// Sets the file owner by signed PID/PGID value (as used by `F_SETOWN`, `FIOSETOWN`, and `SIOCSPGRP`).
+    pub(crate) fn set_by_pid(&self, file: &dyn FileLike, pid_arg: i32) -> Result<()> {
+        if pid_arg == i32::MIN {
+            return Err(errno!(EINVAL, "invalid PID argument"));
+        }
+        // A process ID is specified as a positive value; a process group ID is specified as a negative value.
+        // TODO: Support process groups instead of falling back to processes.
+        let pid = pid_arg.unsigned_abs();
+
+        let owner_process =
+            if pid == 0 {
+                None
+            } else {
+                Some(pid_table::pid_table_mut().get_process(pid).ok_or_else(|| {
+                    errno!(ESRCH, "the process to be a file owner does not exist")
+                })?)
+            };
+
+        let task =
+            ostd::task::Task::current().ok_or_else(|| errno!(ESRCH, "no current task context"))?;
+        let setter_thread = task
+            .as_posix_thread()
+            .ok_or_else(|| errno!(ESRCH, "no POSIX thread context"))?;
+        self.set(file, owner_process.as_ref(), setter_thread);
+        Ok(())
     }
 }
 
@@ -143,8 +170,8 @@ struct Owner {
 }
 
 impl Owner {
-    fn new(process: &Arc<Process>, ctx: &Context) -> Self {
-        let setter_credentials = ctx.posix_thread.credentials();
+    fn new(process: &Arc<Process>, setter_thread: &PosixThread) -> Self {
+        let setter_credentials = setter_thread.credentials();
         Self {
             pid: process.pid(),
             process: Arc::downgrade(process),

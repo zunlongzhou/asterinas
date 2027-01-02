@@ -34,7 +34,11 @@ use crate::{
         Gid,
         signal::{PollHandle, Pollable, Pollee},
     },
-    util::{MultiRead, MultiWrite, net::SockType},
+    util::{
+        MultiRead, MultiWrite,
+        ioctl::{OutData, RawIoctl, common_defs::GetNumBytesToRead},
+        net::SockType,
+    },
 };
 
 pub(crate) struct UnixStreamSocket {
@@ -305,9 +309,43 @@ impl Pollable for UnixStreamSocket {
     }
 }
 
+mod ioctl_defs {
+    use super::*;
+
+    pub(super) type GetTxQueueLen = crate::ioc!(TIOCOUTQ, 0x5411, OutData<i32>);
+}
+
 impl SocketPrivate for UnixStreamSocket {
     fn is_nonblocking(&self) -> bool {
         self.common.is_nonblocking()
+    }
+
+    fn protocol_ioctl(&self, raw_ioctl: RawIoctl) -> Result<i32> {
+        crate::dispatch_ioctl!(match raw_ioctl {
+            cmd @ GetNumBytesToRead => {
+                let len = match self.state.read().as_ref() {
+                    State::Connected(connected) => connected.recv_len(),
+                    State::Init(_) => 0,
+                    State::Listen(_) => {
+                        return Err(errno!(
+                            EINVAL,
+                            "TIOCINQ is not supported on listening socket"
+                        ));
+                    }
+                };
+                cmd.write(&(len.min(i32::MAX as usize) as i32))?;
+                Ok(0)
+            }
+            cmd @ ioctl_defs::GetTxQueueLen => {
+                let len = match self.state.read().as_ref() {
+                    State::Connected(connected) => connected.send_len(),
+                    State::Init(_) | State::Listen(_) => 0,
+                };
+                cmd.write(&(len.min(i32::MAX as usize) as i32))?;
+                Ok(0)
+            }
+            _ => Err(errno!(ENOTTY, "the socket ioctl command is unknown")),
+        })
     }
 }
 

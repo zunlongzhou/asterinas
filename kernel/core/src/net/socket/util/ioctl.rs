@@ -18,7 +18,10 @@ use crate::{
 
 mod ioctl_defs {
     use super::{CIfConf, CIfReq};
-    use crate::{ioc, util::ioctl::InOutData};
+    use crate::{
+        ioc,
+        util::ioctl::{InData, InOutData, OutData},
+    };
 
     // Reference: <https://elixir.bootlin.com/linux/v7.1/source/include/uapi/linux/sockios.h#L56>.
     pub(super) type GetIfName       = ioc!(SIOCGIFNAME,     0x8910, InOutData<CIfReq>);
@@ -29,12 +32,23 @@ mod ioctl_defs {
     pub(super) type GetIfHwAddr     = ioc!(SIOCGIFHWADDR,   0x8927, InOutData<CIfReq>);
     pub(super) type GetIfIndex      = ioc!(SIOCGIFINDEX,    0x8933, InOutData<CIfReq>);
     pub(super) type GetIfTxQueueLen = ioc!(SIOCGIFTXQLEN,   0x8942, InOutData<CIfReq>);
+
+    pub(super) type SetOwnerCompat  = ioc!(FIOSETOWN,       0x8901, InData<i32>);
+    pub(super) type SetPgrp         = ioc!(SIOCSPGRP,       0x8902, InData<i32>);
+    pub(super) type GetOwnerCompat  = ioc!(FIOGETOWN,       0x8903, OutData<i32>);
+    pub(super) type GetPgrp         = ioc!(SIOCGPGRP,       0x8904, OutData<i32>);
 }
 
-pub(crate) fn socket_ioctl<T: Socket>(socket: &T, raw_ioctl: RawIoctl) -> Result<i32> {
+pub(crate) fn socket_ioctl<T: Socket + 'static>(socket: &T, raw_ioctl: RawIoctl) -> Result<i32> {
     // Linux always handles `SIOCGIFCONF` first.
     match handle_get_ifconf(raw_ioctl) {
         Err(err) if err.error() == Errno::ENOTTY => (),
+        res => return res,
+    }
+
+    // Handle socket owner query/update commands (`SIOCGPGRP`/`SIOCSPGRP`/`FIOGETOWN`/`FIOSETOWN`).
+    match socket_owner_ioctl(socket, raw_ioctl) {
+        Err(err) if err.error() == Errno::ENOTTY => {}
         res => return res,
     }
 
@@ -46,6 +60,35 @@ pub(crate) fn socket_ioctl<T: Socket>(socket: &T, raw_ioctl: RawIoctl) -> Result
 
     // Handle network device commands.
     network_device_ioctl(raw_ioctl)
+}
+
+fn socket_owner_ioctl<T: Socket + 'static>(socket: &T, raw_ioctl: RawIoctl) -> Result<i32> {
+    use ioctl_defs::*;
+
+    let owner = socket.common().owner();
+    let owner_pid = || owner.pid().unwrap_or(0) as i32;
+
+    dispatch_ioctl!(match raw_ioctl {
+        cmd @ SetOwnerCompat => {
+            let pid = cmd.read()?;
+            owner.set_by_pid(socket, pid)?;
+            Ok(0)
+        }
+        cmd @ SetPgrp => {
+            let pid = cmd.read()?;
+            owner.set_by_pid(socket, pid)?;
+            Ok(0)
+        }
+        cmd @ GetOwnerCompat => {
+            cmd.write(&owner_pid())?;
+            Ok(0)
+        }
+        cmd @ GetPgrp => {
+            cmd.write(&owner_pid())?;
+            Ok(0)
+        }
+        _ => Err(errno!(ENOTTY, "the socket ioctl command is unknown")),
+    })
 }
 
 fn handle_get_ifconf(raw_ioctl: RawIoctl) -> Result<i32> {

@@ -45,3 +45,4 @@ sleep 0.2
 ./rtnl_err
 ./uevent_err
 ./uevent_userspace
+./socket_ioctl_owner_and_queues

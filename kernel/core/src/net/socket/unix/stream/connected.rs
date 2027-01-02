@@ -410,6 +410,14 @@ impl Connected {
     pub(super) fn peer_cred(&self) -> &SocketCred {
         &self.inner.peer_end().cred
     }
+
+    pub(super) fn recv_len(&self) -> usize {
+        self.inner.this_end().reader.lock().len()
+    }
+
+    pub(super) fn send_len(&self) -> usize {
+        self.inner.this_end().writer.lock().len()
+    }
 }
 
 impl Drop for Connected {

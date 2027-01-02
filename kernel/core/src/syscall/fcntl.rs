@@ -13,7 +13,7 @@ use crate::{
         vfs::range_lock::{FileRange, OFFSET_MAX, RangeLockItem, RangeLockType},
     },
     prelude::*,
-    process::{Pid, pid_table},
+    process::Pid,
 };
 
 pub(super) fn sys_fcntl(
@@ -185,26 +185,9 @@ fn handle_getown(fd: FileDesc, ctx: &Context) -> Result<SyscallReturn> {
 }
 
 fn handle_setown(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> {
-    // A process ID is specified as a positive value; a process group ID is specified as a negative value.
-    // TODO: Support process groups instead of falling back to processes.
-    let pid = (arg as i32).unsigned_abs();
-    if pid.cast_signed() < 0 {
-        return Err(errno!(EINVAL, "negative PIDs are not valid"));
-    }
-
-    let owner_process = if pid == 0 {
-        None
-    } else {
-        Some(
-            pid_table::pid_table_mut()
-                .get_process(pid)
-                .ok_or_else(|| errno!(ESRCH, "the process to be a file owner does not exist",))?,
-        )
-    };
-
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, fd);
-    file.set_owner(owner_process.as_ref(), ctx);
+    file.set_owner(arg as i32)?;
 
     Ok(SyscallReturn::Return(0))
 }

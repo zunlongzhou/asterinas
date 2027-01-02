@@ -25,7 +25,11 @@ use crate::{
     },
     prelude::*,
     process::signal::{PollHandle, Pollable},
-    util::{MultiRead, MultiWrite, net::SockType},
+    util::{
+        MultiRead, MultiWrite,
+        ioctl::{OutData, RawIoctl, common_defs::GetNumBytesToRead},
+        net::SockType,
+    },
 };
 
 pub(crate) struct UnixDatagramSocket {
@@ -158,9 +162,30 @@ impl Pollable for UnixDatagramSocket {
     }
 }
 
+mod ioctl_defs {
+    use super::*;
+
+    pub(super) type GetTxQueueLen = crate::ioc!(TIOCOUTQ, 0x5411, OutData<i32>);
+}
+
 impl SocketPrivate for UnixDatagramSocket {
     fn is_nonblocking(&self) -> bool {
         self.common.is_nonblocking()
+    }
+
+    fn protocol_ioctl(&self, raw_ioctl: RawIoctl) -> Result<i32> {
+        crate::dispatch_ioctl!(match raw_ioctl {
+            cmd @ GetNumBytesToRead => {
+                let len = self.local_receiver.next_msg_len();
+                cmd.write(&(len.min(i32::MAX as usize) as i32))?;
+                Ok(0)
+            }
+            cmd @ ioctl_defs::GetTxQueueLen => {
+                cmd.write(&0i32)?;
+                Ok(0)
+            }
+            _ => Err(errno!(ENOTTY, "the socket ioctl command is unknown")),
+        })
     }
 }
 
