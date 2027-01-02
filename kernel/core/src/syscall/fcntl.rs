@@ -32,9 +32,12 @@ pub(super) fn sys_fcntl(
         FcntlCmd::F_SETFD => handle_setfd(fd, arg, ctx),
         FcntlCmd::F_GETFL => handle_getfl(fd, ctx),
         FcntlCmd::F_SETFL => handle_setfl(fd, arg, ctx),
-        FcntlCmd::F_GETLK => handle_getlk(fd, arg, ctx),
-        FcntlCmd::F_SETLK => handle_setlk(fd, arg, true, ctx),
-        FcntlCmd::F_SETLKW => handle_setlk(fd, arg, false, ctx),
+        FcntlCmd::F_GETLK => handle_getlk(fd, arg, false, ctx),
+        FcntlCmd::F_SETLK => handle_setlk(fd, arg, true, false, ctx),
+        FcntlCmd::F_SETLKW => handle_setlk(fd, arg, false, false, ctx),
+        FcntlCmd::F_OFD_GETLK => handle_getlk(fd, arg, true, ctx),
+        FcntlCmd::F_OFD_SETLK => handle_setlk(fd, arg, true, true, ctx),
+        FcntlCmd::F_OFD_SETLKW => handle_setlk(fd, arg, false, true, ctx),
         FcntlCmd::F_GETOWN => handle_getown(fd, ctx),
         FcntlCmd::F_SETOWN => handle_setown(fd, arg, ctx),
         FcntlCmd::F_ADD_SEALS => handle_addseal(fd, arg, ctx),
@@ -105,25 +108,34 @@ fn handle_setfl(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> 
     Ok(SyscallReturn::Return(0))
 }
 
-fn handle_getlk(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> {
+fn handle_getlk(fd: FileDesc, arg: u64, is_ofd: bool, ctx: &Context) -> Result<SyscallReturn> {
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
-    let owner = FileTable::range_lock_owner(&file_table);
+    let table_owner = FileTable::range_lock_owner(&file_table);
     let file = get_file_fast!(&mut file_table, fd);
+    let inode_file = file.as_inode_handle_or_err()?;
 
     let lock_mut_ptr = arg as Vaddr;
     let mut lock_mut_c = ctx.user_space().read_val::<c_flock>(lock_mut_ptr)?;
+    if is_ofd && lock_mut_c.l_pid != 0 {
+        return Err(errno!(EINVAL, "l_pid must be 0 for OFD locks"));
+    }
     let lock_type = RangeLockType::try_from(lock_mut_c.l_type)?;
     if lock_type == RangeLockType::Unlock {
         return Err(errno!(EINVAL, "invalid flock type for getlk"));
     }
+    let (owner, pid) = if is_ofd {
+        (inode_file.range_lock_owner(), (-1i32).cast_unsigned())
+    } else {
+        (table_owner, ctx.process.pid())
+    };
     let lock = RangeLockItem::new(
         owner,
-        ctx.process.pid(),
+        pid,
         lock_type,
         from_c_flock_and_file(&lock_mut_c, &**file)?,
     );
 
-    let lock = file.as_inode_handle_or_err()?.test_range_lock(lock)?;
+    let lock = inode_file.test_range_lock(lock)?;
 
     lock_mut_c.copy_from_range_lock(&lock);
     ctx.user_space().write_val(lock_mut_ptr, &lock_mut_c)?;
@@ -135,36 +147,51 @@ fn handle_setlk(
     fd: FileDesc,
     arg: u64,
     is_nonblocking: bool,
+    is_ofd: bool,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
-    let owner = FileTable::range_lock_owner(&file_table);
+    let table_owner = FileTable::range_lock_owner(&file_table);
     let file = get_file_fast!(&mut file_table, fd).into_owned();
+    let inode_file = file.as_inode_handle_or_err()?;
 
     let lock_mut_ptr = arg as Vaddr;
     let lock_mut_c = ctx.user_space().read_val::<c_flock>(lock_mut_ptr)?;
+    if is_ofd && lock_mut_c.l_pid != 0 {
+        return Err(errno!(EINVAL, "l_pid must be 0 for OFD locks"));
+    }
     let lock_type = RangeLockType::try_from(lock_mut_c.l_type)?;
+    let (owner, pid) = if is_ofd {
+        (inode_file.range_lock_owner(), (-1i32).cast_unsigned())
+    } else {
+        (table_owner, ctx.process.pid())
+    };
     let lock = RangeLockItem::new(
         owner,
-        ctx.process.pid(),
+        pid,
         lock_type,
         from_c_flock_and_file(&lock_mut_c, &*file)?,
     );
 
-    let inode_file = file.as_inode_handle_or_err()?;
+    drop(file_table);
     inode_file.set_range_lock(&lock, is_nonblocking)?;
 
-    if lock.type_() == RangeLockType::Unlock {
+    // OFD locks belong to the open file description (`file`) and are released
+    // when the final `Arc<InodeHandle>` drops at the end of this function even
+    // if all fds were closed concurrently. Releasing on `get_file(fd)` failure
+    // would wrongly drop locks still owned via `dup`'d descriptors.
+    if lock.type_() == RangeLockType::Unlock || is_ofd {
         return Ok(SyscallReturn::Return(0));
     }
-    // A concurrent close will release the range locks for this owner and inode
-    // but may miss the new one. If it happens, release the new lock to prevent
-    // it from leaking forever.
-    let file_is_still_open = file_table.read_with(|table| {
-        table
-            .get_file(fd)
-            .is_ok_and(|current_file| Arc::ptr_eq(current_file, &file))
-    });
+    // A concurrent close will release the POSIX range locks for this owner and
+    // inode but may miss the new one. If it happens, release the new lock to
+    // prevent it from leaking forever.
+    let file_is_still_open = ctx
+        .thread_local
+        .borrow_file_table()
+        .read()
+        .get_file(fd)
+        .is_ok_and(|current_file| Arc::ptr_eq(current_file, &file));
     if !file_is_still_open {
         inode_file.release_range_locks(owner);
         return Err(errno!(
@@ -243,6 +270,9 @@ enum FcntlCmd {
     F_SETLKW = 7,
     F_SETOWN = 8,
     F_GETOWN = 9,
+    F_OFD_GETLK = 36,
+    F_OFD_SETLK = 37,
+    F_OFD_SETLKW = 38,
     F_DUPFD_CLOEXEC = 1030,
     F_ADD_SEALS = 1033,
     F_GET_SEALS = 1034,

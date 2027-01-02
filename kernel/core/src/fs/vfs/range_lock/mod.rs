@@ -10,13 +10,20 @@ use crate::{prelude::*, process::Pid};
 
 mod range;
 
-/// Identifies the file table that owns a [`RangeLock`].
+/// Identifies the owner of a [`RangeLock`] (either a file table or an open file description).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct RangeLockOwner(usize);
+pub(crate) enum RangeLockOwner {
+    FileTable(usize),
+    OpenFile(u64),
+}
 
 impl RangeLockOwner {
     pub(in crate::fs) fn from_address(address: usize) -> Self {
-        Self(address)
+        Self::FileTable(address)
+    }
+
+    pub(in crate::fs) fn from_open_file_id(id: u64) -> Self {
+        Self::OpenFile(id)
     }
 }
 

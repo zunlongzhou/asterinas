@@ -2,7 +2,12 @@
 
 //! Opened Inode-backed File Handle
 
-use core::fmt::Display;
+use core::{
+    fmt::Display,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_OFD_OWNER_ID: AtomicU64 = AtomicU64::new(1);
 
 use super::{
     AccessMode, CreationFlags, FileCommon, FileLike, InodeType, MappableObject,
@@ -40,6 +45,7 @@ pub(crate) struct InodeHandle {
     /// Observer of the mounted filesystem's aggregated writeback errors.
     fs_wb_error_observer: Option<SpinLock<ErrorObserver>>,
     readahead: Readahead,
+    ofd_owner_id: u64,
     /// Path and common states of the handle.
     //
     // This field is placed last so that its `Path` keeps the corresponding filesystem alive
@@ -115,6 +121,7 @@ impl InodeHandle {
             inode_wb_error_observer: SpinLock::new(inode_wb_error_observer),
             fs_wb_error_observer,
             readahead: Readahead::default(),
+            ofd_owner_id: NEXT_OFD_OWNER_ID.fetch_add(1, Ordering::Relaxed),
             common: FileCommon::new(path, access_mode, status_flags),
         })
     }
@@ -257,6 +264,10 @@ impl InodeHandle {
             .fs_lock_context_or_init()
             .range_lock_list();
         range_lock_list.set_lock(lock, is_nonblocking)
+    }
+
+    pub(crate) fn range_lock_owner(&self) -> RangeLockOwner {
+        RangeLockOwner::from_open_file_id(self.ofd_owner_id)
     }
 
     pub(crate) fn release_range_locks(&self, owner: RangeLockOwner) {
@@ -649,6 +660,7 @@ impl FileLike for InodeHandle {
 impl Drop for InodeHandle {
     fn drop(&mut self) {
         let _ = self.unlock_flock();
+        self.release_range_locks(self.range_lock_owner());
     }
 }
 
