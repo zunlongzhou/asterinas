@@ -34,6 +34,9 @@ pub(super) fn sys_getdents(
     if inode_handle.path().type_() != InodeType::Dir {
         return Err(errno!(ENOTDIR));
     }
+    if buf_len > i32::MAX as usize {
+        return Err(errno!(EINVAL, "the buffer length is too large"));
+    }
     let user_space = ctx.user_space();
     let writer = user_space.writer(buf_addr, buf_len)?;
     let mut reader = DirentBufferReader::<Dirent>::new(writer); // Use the non-64-bit reader
@@ -59,6 +62,9 @@ pub(super) fn sys_getdents64(
     let inode_handle = file.as_inode_handle_or_err()?;
     if inode_handle.path().type_() != InodeType::Dir {
         return Err(errno!(ENOTDIR));
+    }
+    if buf_len > i32::MAX as usize {
+        return Err(errno!(EINVAL, "the buffer length is too large"));
     }
     let user_space = ctx.user_space();
     let writer = user_space.writer(buf_addr, buf_len)?;

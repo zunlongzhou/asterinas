@@ -139,3 +139,4 @@ fi
 ./tmpfile/tmpfile
 
 ./utimensat/utimensat
+./ramfs/getdents_huge_count
