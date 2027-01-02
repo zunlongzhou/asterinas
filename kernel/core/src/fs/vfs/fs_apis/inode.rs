@@ -684,74 +684,126 @@ pub(crate) trait Inode: Any + FileOps + Send + Sync {
     /// Uses filesystem credentials (`fsuid` and filesystem groups) rather than
     /// effective credentials, matching Linux DAC permission checks.
     fn check_permission(&self, perm: Permission) -> Result<()> {
-        let Some(task) = Task::current() else {
-            return Ok(());
-        };
-        let Some(posix_thread) = task.as_posix_thread() else {
-            return Ok(());
-        };
+        check_permission_inner(self, perm, false)
+    }
 
-        let creds = posix_thread.credentials();
-        let metadata = self.metadata()?;
-        let mode = metadata.mode;
+    /// Checks whether the current task has [`Permission`] on this inode using
+    /// real credentials (`ruid`, `rgid`, and capability override rules matching
+    /// Linux `access_override_creds()`).
+    fn check_permission_with_real_creds(&self, perm: Permission) -> Result<()> {
+        check_permission_inner(self, perm, true)
+    }
+}
 
-        let (can_read, can_write, can_exec) = if metadata.uid == creds.fsuid() {
-            (
-                mode.is_owner_readable(),
-                mode.is_owner_writable(),
-                mode.is_owner_executable(),
-            )
-        } else if creds.has_group_for_fs_access(metadata.gid) {
-            (
-                mode.is_group_readable(),
-                mode.is_group_writable(),
-                mode.is_group_executable(),
-            )
-        } else {
-            (
-                mode.is_other_readable(),
-                mode.is_other_writable(),
-                mode.is_other_executable(),
-            )
-        };
+fn check_permission_inner<I: Inode + ?Sized>(
+    inode: &I,
+    perm: Permission,
+    use_real_creds: bool,
+) -> Result<()> {
+    let Some(task) = Task::current() else {
+        return Ok(());
+    };
+    let Some(posix_thread) = task.as_posix_thread() else {
+        return Ok(());
+    };
 
-        let is_allowed = (!perm.may_read() || can_read)
-            && (!perm.may_write() || can_write)
-            && (!perm.may_exec() || can_exec);
-        if is_allowed {
-            return Ok(());
-        }
+    let creds = posix_thread.credentials();
+    let metadata = inode.metadata()?;
+    let mode = metadata.mode;
 
-        // Check capability overrides only after ordinary DAC denial so LSM
-        // capability hooks are not triggered when normal permissions suffice.
-        // Reference: <https://man7.org/linux/man-pages/man7/capabilities.7.html>.
-        if metadata.type_ == InodeType::Dir {
-            if !perm.may_write() && has_capability(&task, posix_thread, CapSet::DAC_READ_SEARCH) {
-                return Ok(());
-            }
-            if has_capability(&task, posix_thread, CapSet::DAC_OVERRIDE) {
-                return Ok(());
-            }
-            return Err(errno!(EACCES, "directory permission check failed"));
-        }
+    let (uid_matches, in_group) = if use_real_creds {
+        (
+            metadata.uid == creds.ruid(),
+            creds.rgid() == metadata.gid || creds.groups().contains(&metadata.gid),
+        )
+    } else {
+        (
+            metadata.uid == creds.fsuid(),
+            creds.has_group_for_fs_access(metadata.gid),
+        )
+    };
 
-        let is_read_only = perm.may_read() && !perm.may_write() && !perm.may_exec();
-        if is_read_only && has_capability(&task, posix_thread, CapSet::DAC_READ_SEARCH) {
-            return Ok(());
-        }
+    let (can_read, can_write, can_exec) = if uid_matches {
+        (
+            mode.is_owner_readable(),
+            mode.is_owner_writable(),
+            mode.is_owner_executable(),
+        )
+    } else if in_group {
+        (
+            mode.is_group_readable(),
+            mode.is_group_writable(),
+            mode.is_group_executable(),
+        )
+    } else {
+        (
+            mode.is_other_readable(),
+            mode.is_other_writable(),
+            mode.is_other_executable(),
+        )
+    };
 
-        // Unlike directories, non-directory execute permission requires at least
-        // one execute bit to be set even with `CAP_DAC_OVERRIDE`.
-        let has_any_exec_bit =
-            mode.is_owner_executable() || mode.is_group_executable() || mode.is_other_executable();
-        if (!perm.may_exec() || has_any_exec_bit)
-            && has_capability(&task, posix_thread, CapSet::DAC_OVERRIDE)
+    let is_allowed = (!perm.may_read() || can_read)
+        && (!perm.may_write() || can_write)
+        && (!perm.may_exec() || can_exec);
+    if is_allowed {
+        return Ok(());
+    }
+
+    // Check capability overrides only after ordinary DAC denial so LSM
+    // capability hooks are not triggered when normal permissions suffice.
+    // Reference: <https://man7.org/linux/man-pages/man7/capabilities.7.html>.
+    if metadata.type_ == InodeType::Dir {
+        if !perm.may_write()
+            && has_access_capability(&task, posix_thread, CapSet::DAC_READ_SEARCH, use_real_creds)
         {
             return Ok(());
         }
-
-        Err(errno!(EACCES, "permission check failed"))
+        if has_access_capability(&task, posix_thread, CapSet::DAC_OVERRIDE, use_real_creds) {
+            return Ok(());
+        }
+        return Err(errno!(EACCES, "directory permission check failed"));
     }
+
+    let is_read_only = perm.may_read() && !perm.may_write() && !perm.may_exec();
+    if is_read_only
+        && has_access_capability(&task, posix_thread, CapSet::DAC_READ_SEARCH, use_real_creds)
+    {
+        return Ok(());
+    }
+
+    // Unlike directories, non-directory execute permission requires at least
+    // one execute bit to be set even with `CAP_DAC_OVERRIDE`.
+    let has_any_exec_bit =
+        mode.is_owner_executable() || mode.is_group_executable() || mode.is_other_executable();
+    if (!perm.may_exec() || has_any_exec_bit)
+        && has_access_capability(&task, posix_thread, CapSet::DAC_OVERRIDE, use_real_creds)
+    {
+        return Ok(());
+    }
+
+    Err(errno!(EACCES, "permission check failed"))
+}
+
+fn has_access_capability(
+    task: &CurrentTask,
+    posix_thread: &PosixThread,
+    cap: CapSet,
+    use_real_creds: bool,
+) -> bool {
+    if use_real_creds {
+        let creds = posix_thread.credentials();
+        if !creds
+            .securebits()
+            .contains(crate::process::credentials::SecureBits::NO_SETUID_FIXUP)
+        {
+            // Mirror Linux `access_override_creds()`: drop effective capabilities when switching to
+            // a non-root real UID, or use permitted capabilities when the real UID is root.
+            return creds.ruid().is_root() && creds.permitted_capset().contains(cap);
+        }
+    }
+
+    has_capability(task, posix_thread, cap)
 }
 
 fn has_capability(task: &CurrentTask, posix_thread: &PosixThread, cap: CapSet) -> bool {

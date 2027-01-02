@@ -142,7 +142,11 @@ fn do_faccessat(
     // So we can skip the permission check, which is not free.
     let permission = mode.required_permission();
     if !permission.is_empty() {
-        inode.check_permission(permission)?;
+        if flags.contains(FaccessatFlags::AT_EACCESS) {
+            inode.check_permission(permission)?;
+        } else {
+            inode.check_permission_with_real_creds(permission)?;
+        }
     }
 
     Ok(SyscallReturn::Return(0))
