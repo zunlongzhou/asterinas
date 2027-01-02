@@ -16,7 +16,7 @@ use crate::{
     fs::file::{FileCommon, FileLike},
     net::socket::{
         Socket, new_socket_common,
-        options::{Error as SocketError, SocketOption, macros::sock_option_mut},
+        options::{Error as SocketError, SocketDomain, SocketOption, macros::sock_option_mut},
         private::SocketPrivate,
         util::{MessageHeader, RecvFlags, RecvOutput, SendFlags, SockShutdownCmd, SocketAddr},
         vsock::addr::{UNSPECIFIED_VSOCK_ADDR, VsockSocketAddr},
@@ -318,6 +318,10 @@ impl Socket for VsockStreamSocket {
         sock_option_mut!(match option {
             socket_errors @ SocketError => {
                 socket_errors.set(self.test_and_clear_error());
+                return Ok(());
+            }
+            socket_domain @ SocketDomain => {
+                socket_domain.set(crate::util::net::CSocketAddrFamily::AF_VSOCK as i32);
                 return Ok(());
             }
             _ => {}

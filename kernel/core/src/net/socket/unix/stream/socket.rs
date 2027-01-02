@@ -553,6 +553,10 @@ impl GetSocketLevelOption for (&State, SockType, &SocketTimeouts) {
         self.1
     }
 
+    fn socket_domain(&self) -> i32 {
+        crate::util::net::CSocketAddrFamily::AF_UNIX as i32
+    }
+
     fn socket_protocol(&self) -> Option<i32> {
         None
     }

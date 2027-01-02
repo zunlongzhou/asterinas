@@ -343,6 +343,10 @@ impl GetSocketLevelOption for (&MessageReceiver, &SocketTimeouts) {
         SockType::SOCK_DGRAM
     }
 
+    fn socket_domain(&self) -> i32 {
+        crate::util::net::CSocketAddrFamily::AF_UNIX as i32
+    }
+
     fn socket_protocol(&self) -> Option<i32> {
         None
     }

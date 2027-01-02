@@ -321,6 +321,10 @@ impl GetSocketLevelOption for (&Inner<UnboundDatagram, BoundDatagram>, &SocketTi
         SockType::SOCK_DGRAM
     }
 
+    fn socket_domain(&self) -> i32 {
+        crate::util::net::CSocketAddrFamily::AF_INET as i32
+    }
+
     fn socket_protocol(&self) -> Option<i32> {
         Some(crate::util::net::Protocol::IPPROTO_UDP as i32)
     }

@@ -654,7 +654,7 @@ impl Socket for StreamSocket {
         // Deal with socket-level options
         match options
             .socket
-            .get_option(option, &(state.as_ref(), &self.timeouts))
+            .get_option(option, &(state.as_ref(), self.family, &self.timeouts))
         {
             Err(err) if err.error() == Errno::ENOPROTOOPT => (),
             res => return res,
@@ -941,9 +941,16 @@ impl State {
     }
 }
 
-impl GetSocketLevelOption for (&State, &SocketTimeouts) {
+impl GetSocketLevelOption for (&State, IpAddressFamily, &SocketTimeouts) {
     fn socket_type(&self) -> SockType {
         SockType::SOCK_STREAM
+    }
+
+    fn socket_domain(&self) -> i32 {
+        match self.1 {
+            IpAddressFamily::IPv4 => crate::util::net::CSocketAddrFamily::AF_INET as i32,
+            IpAddressFamily::IPv6 => crate::util::net::CSocketAddrFamily::AF_INET6 as i32,
+        }
     }
 
     fn socket_protocol(&self) -> Option<i32> {
@@ -955,7 +962,7 @@ impl GetSocketLevelOption for (&State, &SocketTimeouts) {
     }
 
     fn socket_timeouts(&self) -> Option<&SocketTimeouts> {
-        Some(self.1)
+        Some(self.2)
     }
 }
 
