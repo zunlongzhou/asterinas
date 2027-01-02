@@ -107,16 +107,30 @@ impl Vmar {
                     "remap: the new range is not aligned or not in userspace"
                 ));
             }
+            if old_size == 0 && !is_userspace_vaddr_range(old_addr, PAGE_SIZE) {
+                return Err(errno!(
+                    EFAULT,
+                    "remap: the old address is outside userspace"
+                ));
+            }
             // The new range must not overlap any part of the old range.
-            if is_intersected(
-                &(old_addr..old_addr.saturating_add(old_size)),
-                &(new_addr..new_addr + new_size),
-            ) {
+            let overlap_len = if old_size == 0 { PAGE_SIZE } else { old_size };
+            let overlap_end = old_addr
+                .checked_add(overlap_len)
+                .ok_or_else(|| errno!(EINVAL, "remap: the old address overflows"))?;
+            if is_intersected(&(old_addr..overlap_end), &(new_addr..new_addr + new_size)) {
                 return Err(errno!(
                     EINVAL,
                     "remap: the new range overlaps with the old one"
                 ));
             }
+        }
+
+        if old_size == 0 && !is_userspace_vaddr_range(old_addr, PAGE_SIZE) {
+            return Err(errno!(
+                EFAULT,
+                "remap: the old address is outside userspace"
+            ));
         }
 
         let mut inner = self.inner.write();
@@ -128,6 +142,12 @@ impl Vmar {
                 "remap: there is no mapping at the old address"
             ));
         };
+        if old_size == 0 && !old_mapping.is_shared() {
+            return Err(errno!(
+                EINVAL,
+                "copying private mapping with old_size == 0 is not supported"
+            ));
+        }
         if new_size > old_size {
             if !old_mapping.can_expand() {
                 return Err(errno!(EFAULT, "remap: device mappings cannot be expanded"));
@@ -181,7 +201,8 @@ impl Vmar {
             inner.alloc_free_region(new_size, PAGE_SIZE)?
         };
 
-        let old_mapping_addr = inner.check_lies_in_single_mapping(old_addr, old_size)?;
+        let min_old_len = if old_size == 0 { PAGE_SIZE } else { old_size };
+        let old_mapping_addr = inner.check_lies_in_single_mapping(old_addr, min_old_len)?;
         if action == RemapOldMappingAction::Unmap {
             let (vm_mapping, mut rmap_to_remove) = inner.remove(&old_mapping_addr).unwrap();
             let mut rmap = rmap_to_remove.remove(self, old_mapping_addr);
@@ -212,16 +233,25 @@ impl Vmar {
 
             // Create a new `VmMapping` at the target address.
             // Note that we have ensured that `new_size >= old_size` at the beginning.
-            let new_mapping = old_mapping
-                .clone_range_for_remap_at(old_addr..old_addr + old_size, new_range.start);
-            inner.insert_try_merge(
-                self,
-                new_mapping.enlarge(new_size - old_size),
-                rmap.as_deref_mut(),
-            );
+            let (base_mapping, expand_len) = if old_size == 0 {
+                (
+                    old_mapping
+                        .clone_range_for_remap_at(old_addr..old_addr + PAGE_SIZE, new_range.start),
+                    new_size - PAGE_SIZE,
+                )
+            } else {
+                (
+                    old_mapping
+                        .clone_range_for_remap_at(old_addr..old_addr + old_size, new_range.start),
+                    new_size - old_size,
+                )
+            };
+            inner.insert_try_merge(self, base_mapping.enlarge(expand_len), rmap.as_deref_mut());
 
             // Move the mapping before dropping `rmap`.
-            self.move_pt(old_range, new_range.clone());
+            if !old_range.is_empty() {
+                self.move_pt(old_range, new_range.clone());
+            }
         }
 
         Ok(new_range.start)

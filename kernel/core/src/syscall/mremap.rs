@@ -37,8 +37,11 @@ fn do_sys_mremap(
     if new_size == 0 {
         return Err(errno!(EINVAL, "new_size cannot be zero"));
     }
-    if old_size == 0 {
-        return Err(errno!(EINVAL, "copying shareable mapping is not supported"));
+    if old_size == 0 && !flags.contains(MremapFlags::MREMAP_MAYMOVE) {
+        return Err(errno!(
+            EINVAL,
+            "MREMAP_MAYMOVE is required when old_size is zero"
+        ));
     }
 
     if old_size.checked_add(PAGE_SIZE).is_none() || new_size.checked_add(PAGE_SIZE).is_none() {
@@ -50,6 +53,12 @@ fn do_sys_mremap(
     // are equal.  `MREMAP_MAYMOVE` is required because the mapping cannot
     // stay at its current address (the physical pages must be relocated).
     if flags.contains(MremapFlags::MREMAP_DONTUNMAP) {
+        if old_size == 0 {
+            return Err(errno!(
+                EINVAL,
+                "MREMAP_DONTUNMAP cannot be combined with old_size == 0"
+            ));
+        }
         if !flags.contains(MremapFlags::MREMAP_MAYMOVE) {
             return Err(errno!(
                 EINVAL,
@@ -68,7 +77,7 @@ fn do_sys_mremap(
     let old_size = old_size.align_up(PAGE_SIZE);
     let new_size = new_size.align_up(PAGE_SIZE);
 
-    let action = if flags.contains(MremapFlags::MREMAP_DONTUNMAP) {
+    let action = if flags.contains(MremapFlags::MREMAP_DONTUNMAP) || old_size == 0 {
         RemapOldMappingAction::Keep
     } else {
         RemapOldMappingAction::Unmap
