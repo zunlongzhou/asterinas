@@ -17,3 +17,4 @@ set -e
 ./mmap/rev_map_tmpfs
 
 ./page_cache_reclaim
+./mmap/madvise_free

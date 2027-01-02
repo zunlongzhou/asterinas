@@ -113,4 +113,34 @@ impl Vmar {
 
         Ok(())
     }
+
+    /// Validates that `range` consists exclusively of mapped private anonymous pages
+    /// eligible for `MADV_FREE`.
+    pub(crate) fn check_madvise_free(&self, range: Range<usize>) -> Result<()> {
+        debug_assert!(range.start.is_multiple_of(PAGE_SIZE));
+        debug_assert!(range.end.is_multiple_of(PAGE_SIZE));
+
+        let inner = self.inner.read();
+        let mut last_mapping_end = range.start;
+        for vm_mapping in inner.vm_mappings.find(&range) {
+            if !vm_mapping.can_expand() || vm_mapping.is_shared() || vm_mapping.file().is_some() {
+                return Err(errno!(
+                    EINVAL,
+                    "MADV_FREE is only valid on private anonymous mappings"
+                ));
+            }
+            if last_mapping_end >= vm_mapping.map_to_addr() {
+                last_mapping_end = vm_mapping.map_end();
+            }
+        }
+
+        if last_mapping_end < range.end {
+            return Err(errno!(
+                ENOMEM,
+                "the range contains pages that are not mapped"
+            ));
+        }
+
+        Ok(())
+    }
 }

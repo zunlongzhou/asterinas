@@ -37,6 +37,9 @@ pub(super) fn sys_madvise(
         MadviseBehavior::MADV_DONTNEED => {
             vmar.discard_pages(addr_range)?;
         }
+        MadviseBehavior::MADV_FREE => {
+            vmar.check_madvise_free(addr_range)?;
+        }
         _ if DUMMY_MADVISE.contains(&behavior) => {
             let query_guard = vmar.query(addr_range);
             if !query_guard.is_fully_mapped() {
@@ -107,7 +110,6 @@ const DUMMY_MADVISE: &[MadviseBehavior] = &[
     MadviseBehavior::MADV_RANDOM,
     MadviseBehavior::MADV_SEQUENTIAL,
     MadviseBehavior::MADV_WILLNEED,
-    MadviseBehavior::MADV_FREE,
     MadviseBehavior::MADV_MERGEABLE,
     MadviseBehavior::MADV_UNMERGEABLE,
     MadviseBehavior::MADV_HUGEPAGE,
