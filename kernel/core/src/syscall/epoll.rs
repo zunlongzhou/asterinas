@@ -67,32 +67,62 @@ pub(super) fn sys_epoll_ctl(
     const EPOLL_CTL_DEL: i32 = 2;
     const EPOLL_CTL_MOD: i32 = 3;
 
+    const EPOLLEXCLUSIVE_OK_BITS: u32 = IoEvents::IN.bits()
+        | IoEvents::OUT.bits()
+        | IoEvents::ERR.bits()
+        | IoEvents::HUP.bits()
+        | EpollFlags::EXCLUSIVE.bits()
+        | EpollFlags::WAKE_UP.bits()
+        | EpollFlags::EDGE_TRIGGER.bits();
+
     let fd = fd.try_into()?;
-    let cmd = match op {
+    let (cmd, raw_events) = match op {
         EPOLL_CTL_ADD => {
             let c_epoll_event = ctx.user_space().read_val::<c_epoll_event>(event_addr)?;
             let event = EpollEvent::from(&c_epoll_event);
             let flags = EpollFlags::from_bits_truncate(c_epoll_event.events);
-            EpollCtl::Add(fd, event, flags)
+            (EpollCtl::Add(fd, event, flags), c_epoll_event.events)
         }
-        EPOLL_CTL_DEL => EpollCtl::Del(fd),
+        EPOLL_CTL_DEL => (EpollCtl::Del(fd), 0),
         EPOLL_CTL_MOD => {
             let c_epoll_event = ctx.user_space().read_val::<c_epoll_event>(event_addr)?;
             let event = EpollEvent::from(&c_epoll_event);
             let flags = EpollFlags::from_bits_truncate(c_epoll_event.events);
-            EpollCtl::Mod(fd, event, flags)
+            (EpollCtl::Mod(fd, event, flags), c_epoll_event.events)
         }
         _ => return Err(errno!(EINVAL, "invalid op")),
     };
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, epfd.try_into()?).into_owned();
+    let target_file = get_file_fast!(&mut file_table, fd).into_owned();
     // Drop `file_table` as `EpollFile::control` also performs `borrow_file_table_mut()`.
     drop(file_table);
 
     let epoll_file = file
         .downcast_ref::<EpollFile>()
         .ok_or_else(|| errno!(EINVAL, "not epoll file"))?;
+
+    match cmd {
+        EpollCtl::Mod(_, _, flags) if flags.contains(EpollFlags::EXCLUSIVE) => {
+            return Err(errno!(
+                EINVAL,
+                "EPOLLEXCLUSIVE is not allowed in EPOLL_CTL_MOD"
+            ));
+        }
+        EpollCtl::Add(_, _, flags)
+            if flags.contains(EpollFlags::EXCLUSIVE)
+                && (target_file.downcast_ref::<EpollFile>().is_some()
+                    || (raw_events & !EPOLLEXCLUSIVE_OK_BITS) != 0) =>
+        {
+            return Err(errno!(
+                EINVAL,
+                "invalid EPOLLEXCLUSIVE target or incompatible event bits"
+            ));
+        }
+        _ => {}
+    }
+
     epoll_file.control(ctx.thread_local, &cmd)?;
 
     Ok(SyscallReturn::Return(0 as _))
