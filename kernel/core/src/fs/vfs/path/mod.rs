@@ -201,6 +201,10 @@ impl Path {
             return InodeHandle::new(self.clone(), open_args.access_mode, *status_flags);
         }
 
+        if inode_type == InodeType::Dir && status_flags.contains(StatusFlags::O_DIRECT) {
+            return Err(errno!(EINVAL, "O_DIRECT cannot be used on a directory"));
+        }
+
         if inode_type == InodeType::SymLink && creation_flags.contains(CreationFlags::O_NOFOLLOW) {
             return Err(errno!(ELOOP, "the file is a symlink"));
         }

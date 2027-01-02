@@ -139,3 +139,4 @@ fi
 ./tmpfile/tmpfile
 
 ./utimensat/utimensat
+./ramfs/open_dir_direct
