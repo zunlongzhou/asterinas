@@ -95,6 +95,26 @@ impl siginfo_t {
     pub(crate) fn si_addr(&self) -> Vaddr {
         self.siginfo_fields.sigfault().addr
     }
+
+    pub(crate) fn pid_uid(&self) -> (Pid, Uid) {
+        let pid_uid = *self.siginfo_fields.common().first.piduid();
+        (pid_uid.pid, pid_uid.uid)
+    }
+
+    pub(crate) fn timer(&self) -> (i32, i32) {
+        let timer = *self.siginfo_fields.common().first.timer();
+        (timer.timerid, timer.overrun)
+    }
+
+    pub(crate) fn sigval(&self) -> (i32, Vaddr) {
+        let val = self.siginfo_fields.common().second.value();
+        (val.read_int(), val.read_ptr())
+    }
+
+    pub(crate) fn sigchild(&self) -> (i32, clock_t, clock_t) {
+        let chld = self.siginfo_fields.common().second.sigchild();
+        (*chld.status(), *chld.utime(), *chld.stime())
+    }
 }
 
 #[pod_union]

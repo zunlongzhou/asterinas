@@ -28,7 +28,10 @@ use crate::{
         posix_thread::{AsPosixThread, PosixThread},
         signal::{
             HandlePendingSignal, PollHandle, Pollable, Poller,
-            constants::{SIGKILL, SIGSTOP},
+            constants::{
+                SI_KERNEL, SI_SIGIO, SI_TIMER, SI_USER, SIGBUS, SIGCHLD, SIGFPE, SIGILL, SIGKILL,
+                SIGSEGV, SIGSTOP, SIGSYS, SIGTRAP,
+            },
             sig_mask::{AtomicSigMask, SigMask},
             signals::Signal,
         },
@@ -81,7 +84,7 @@ pub(super) fn sys_signalfd4(
     let new_fd = if raw_fd == -1 {
         create_new_signalfd(ctx, mask, non_blocking, fd_flags)?
     } else {
-        update_existing_signalfd(ctx, raw_fd, mask, non_blocking)?
+        update_existing_signalfd(ctx, raw_fd, mask)?
     };
 
     Ok(SyscallReturn::Return(new_fd as _))
@@ -107,7 +110,6 @@ fn update_existing_signalfd(
     ctx: &Context,
     raw_fd: RawFileDesc,
     new_mask: SigMask,
-    non_blocking: bool,
 ) -> Result<RawFileDesc> {
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
@@ -116,7 +118,6 @@ fn update_existing_signalfd(
         .ok_or_else(|| errno!(EINVAL, "the file is not a signal file"))?;
 
     signal_file.update_signal_mask(new_mask);
-    signal_file.set_non_blocking(non_blocking);
     Ok(raw_fd)
 }
 
@@ -167,10 +168,6 @@ impl SignalFile {
 
     fn is_non_blocking(&self) -> bool {
         self.common.is_nonblocking()
-    }
-
-    fn set_non_blocking(&self, non_blocking: bool) {
-        (self as &dyn FileLike).update_status_nonblock(non_blocking);
     }
 
     /// Checks current readable I/O events.
@@ -309,7 +306,7 @@ trait ToSignalfdSiginfo {
 impl ToSignalfdSiginfo for Box<dyn Signal> {
     fn to_signalfd_siginfo(&self) -> SignalfdSiginfo {
         let siginfo = self.to_info();
-        SignalfdSiginfo {
+        let mut ssi = SignalfdSiginfo {
             ssi_signo: siginfo.si_signo as _,
             ssi_errno: siginfo.si_errno,
             ssi_code: siginfo.si_code,
@@ -327,6 +324,50 @@ impl ToSignalfdSiginfo for Box<dyn Signal> {
             ssi_stime: 0,
             ssi_addr: 0,
             _pad: [0; 48],
+        };
+
+        let code = siginfo.si_code;
+        if code == SI_TIMER {
+            let (tid, overrun) = siginfo.timer();
+            let (int_val, ptr_val) = siginfo.sigval();
+            ssi.ssi_tid = tid as _;
+            ssi.ssi_overrun = overrun as _;
+            ssi.ssi_int = int_val;
+            ssi.ssi_ptr = ptr_val as _;
+        } else if code == SI_USER || code == SI_KERNEL {
+            let (pid, uid) = siginfo.pid_uid();
+            ssi.ssi_pid = pid;
+            ssi.ssi_uid = uid.into();
+        } else if code < 0 && code != SI_SIGIO {
+            let (pid, uid) = siginfo.pid_uid();
+            let (int_val, ptr_val) = siginfo.sigval();
+            ssi.ssi_pid = pid;
+            ssi.ssi_uid = uid.into();
+            ssi.ssi_int = int_val;
+            ssi.ssi_ptr = ptr_val as _;
+        } else if siginfo.si_signo == SIGCHLD.as_u8() as i32 && code > SI_USER && code < SI_KERNEL {
+            let (pid, uid) = siginfo.pid_uid();
+            let (status, utime, stime) = siginfo.sigchild();
+            ssi.ssi_pid = pid;
+            ssi.ssi_uid = uid.into();
+            ssi.ssi_status = status;
+            ssi.ssi_utime = utime as _;
+            ssi.ssi_stime = stime as _;
+        } else if code > SI_USER
+            && code < SI_KERNEL
+            && matches!(
+                siginfo.si_signo as u8,
+                s if s == SIGILL.as_u8()
+                    || s == SIGFPE.as_u8()
+                    || s == SIGSEGV.as_u8()
+                    || s == SIGBUS.as_u8()
+                    || s == SIGTRAP.as_u8()
+                    || s == SIGSYS.as_u8()
+            )
+        {
+            ssi.ssi_addr = siginfo.si_addr() as _;
         }
+
+        ssi
     }
 }

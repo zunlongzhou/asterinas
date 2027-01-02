@@ -89,3 +89,4 @@ fi
 ./pidfd_getfd
 ./set_tid_address
 ./wait4
+./signal/signalfd_update_and_info
