@@ -139,3 +139,4 @@ fi
 ./tmpfile/tmpfile
 
 ./utimensat/utimensat
+./rename/rename_root_busy

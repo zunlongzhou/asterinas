@@ -65,12 +65,12 @@ pub(super) fn sys_renameat2(
 
     let new_path_name = new_path_name.to_string_lossy();
     let (new_parent_path, new_name) = {
-        if old_path.type_() != InodeType::Dir && new_path_name.ends_with('/') {
-            return Err(errno!(EISDIR, "the new path is a directory"));
-        }
         let (new_parent_path_name, new_name) = new_path_name
             .split_dirname_and_basename()
             .map_err(SplitPathError::reject_root_as_busy)?;
+        if old_path.type_() != InodeType::Dir && new_path_name.ends_with('/') {
+            return Err(errno!(EISDIR, "the new path is a directory"));
+        }
         let new_parent_fs_path =
             FsPath::from_fd_at(new_dirfd, new_parent_path_name, EmptyPathStr::Reject)?;
         (
