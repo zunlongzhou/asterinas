@@ -18,19 +18,30 @@ use crate::{
 };
 
 /// Sends a signal to a thread with `tid` as its thread ID, and `tgid` as its thread group ID.
-pub(super) fn sys_tgkill(tgid: Pid, tid: Tid, sig_num: u8, ctx: &Context) -> Result<SyscallReturn> {
+pub(super) fn sys_tgkill(
+    tgid: Pid,
+    tid: Tid,
+    sig_num: i32,
+    ctx: &Context,
+) -> Result<SyscallReturn> {
     do_sys_tgkill(Some(tgid), tid, sig_num, ctx)
 }
 
 /// Sends a signal to a thread with `tid` as its thread ID.
-pub(super) fn sys_tkill(tid: Tid, sig_num: u8, ctx: &Context) -> Result<SyscallReturn> {
+pub(super) fn sys_tkill(tid: Tid, sig_num: i32, ctx: &Context) -> Result<SyscallReturn> {
     do_sys_tgkill(None, tid, sig_num, ctx)
 }
 
-fn do_sys_tgkill(tgid: Option<Pid>, tid: Tid, sig_num: u8, ctx: &Context) -> Result<SyscallReturn> {
+fn do_sys_tgkill(
+    tgid: Option<Pid>,
+    tid: Tid,
+    sig_num: i32,
+    ctx: &Context,
+) -> Result<SyscallReturn> {
     let sig_num = if sig_num == 0 {
         None
     } else {
+        let sig_num = u8::try_from(sig_num).map_err(|_| errno!(EINVAL, "invalid signal number"))?;
         Some(SigNum::try_from(sig_num)?)
     };
     debug!("tgid = {:?}, tid = {}, sig_num = {:?}", tgid, tid, sig_num);

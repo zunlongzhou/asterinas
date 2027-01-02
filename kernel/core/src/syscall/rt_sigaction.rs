@@ -19,12 +19,13 @@ use crate::{
 };
 
 pub(super) fn sys_rt_sigaction(
-    sig_num: u8,
+    sig_num: i32,
     sig_action_addr: Vaddr,
     old_sig_action_addr: Vaddr,
     sigset_size: usize,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    let sig_num = u8::try_from(sig_num).map_err(|_| errno!(EINVAL, "invalid signal number"))?;
     let sig_num = SigNum::try_from(sig_num)?;
     debug!(
         "signal = {}, sig_action_addr = 0x{:x}, old_sig_action_addr = 0x{:x}, sigset_size = {}",
