@@ -9,6 +9,7 @@ use crate::{
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum SocketAddr {
+    Unspec,
     Unix(UnixSocketAddr),
     IPv4(Ipv4Address, PortNum),
     IPv6(Ipv6Address, PortNum),

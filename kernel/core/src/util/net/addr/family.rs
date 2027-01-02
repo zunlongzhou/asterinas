@@ -153,6 +153,7 @@ pub(crate) fn read_socket_addr_from_user(addr: Vaddr, addr_len: usize) -> Result
     current_userspace!().read_bytes(addr, &mut storage.as_mut_bytes()[..addr_len])?;
 
     let result = match CSocketAddrFamily::try_from(storage.sa_family as i32) {
+        Ok(CSocketAddrFamily::AF_UNSPEC) => SocketAddr::Unspec,
         Ok(CSocketAddrFamily::AF_INET) => {
             if addr_len < size_of::<CSocketAddrInet>() {
                 return Err(errno!(EINVAL, "the socket address length is too small"));
@@ -255,6 +256,14 @@ pub(crate) fn write_socket_addr_with_max_len(
     }
 
     let actual_len = match socket_addr {
+        SocketAddr::Unspec => {
+            let family = (CSocketAddrFamily::AF_UNSPEC as u16).to_ne_bytes();
+            let written_len = min(family.len(), max_len as usize);
+            if written_len > 0 {
+                current_userspace!().write_bytes(dest, &family[..written_len])?;
+            }
+            family.len()
+        }
         SocketAddr::IPv4(addr, port) => write_c_socket_address_util::<CSocketAddrInet, _>(
             (*addr, *port),
             dest,

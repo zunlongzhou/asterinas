@@ -38,6 +38,7 @@ pub(crate) trait Bound {
     }
     fn remote_endpoint(&self) -> Option<&Self::Endpoint>;
     fn set_remote_endpoint(&mut self, endpoint: &Self::Endpoint);
+    fn clear_remote_endpoint(&mut self) {}
 
     fn check_io_events(&self) -> IoEvents;
 }
@@ -120,6 +121,12 @@ where
         bound_datagram.set_remote_endpoint(remote_endpoint);
 
         Ok(())
+    }
+
+    pub(crate) fn disconnect(&mut self) {
+        if let Inner::Bound(bound_datagram) = self {
+            bound_datagram.clear_remote_endpoint();
+        }
     }
 
     pub(crate) fn addr(&self) -> Option<UnboundSocket::Endpoint> {

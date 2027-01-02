@@ -171,6 +171,10 @@ impl Socket for UnixDatagramSocket {
     }
 
     fn connect(&self, socket_addr: SocketAddr) -> Result<()> {
+        if matches!(socket_addr, SocketAddr::Unspec) {
+            *self.remote_queue.write() = None;
+            return Ok(());
+        }
         let remote_addr = UnixSocketAddr::try_from(socket_addr)?;
 
         let connected_addr = remote_addr.connect()?;

@@ -111,6 +111,10 @@ impl datagram_common::Bound for BoundDatagram {
         self.remote_endpoint = Some(*endpoint)
     }
 
+    fn clear_remote_endpoint(&mut self) {
+        self.remote_endpoint = None;
+    }
+
     fn check_io_events(&self) -> IoEvents {
         let mut events = IoEvents::empty();
 

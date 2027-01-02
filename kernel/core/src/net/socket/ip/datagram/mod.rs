@@ -156,6 +156,11 @@ impl Socket for DatagramSocket {
     }
 
     fn connect(&self, socket_addr: SocketAddr) -> Result<()> {
+        if matches!(socket_addr, SocketAddr::Unspec) {
+            self.inner.lock().disconnect();
+            self.pollee.invalidate();
+            return Ok(());
+        }
         let endpoint = map_unspecified_to_localhost(socket_addr.try_into()?);
         let can_broadcast = self.options.read().socket.broadcast();
         if !can_broadcast && is_broadcast_endpoint(&endpoint) {
