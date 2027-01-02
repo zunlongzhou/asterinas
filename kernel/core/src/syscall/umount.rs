@@ -9,7 +9,8 @@ use crate::{
 
 pub(super) fn sys_umount(path_addr: Vaddr, flags: u64, ctx: &Context) -> Result<SyscallReturn> {
     let path_name = ctx.user_space().read_cstring(path_addr, MAX_FILENAME_LEN)?;
-    let umount_flags = UmountFlags::from_bits_truncate(flags as u32);
+    let umount_flags = UmountFlags::from_bits(flags as u32)
+        .ok_or_else(|| errno!(EINVAL, "unknown umount flags"))?;
     debug!("path = {:?}, flags = {:?}", path_name, umount_flags);
 
     umount_flags.check_unsupported_flags()?;
@@ -30,6 +31,15 @@ pub(super) fn sys_umount(path_addr: Vaddr, flags: u64, ctx: &Context) -> Result<
             .read()
             .lookup(&fs_path)?
     };
+
+    if umount_flags.contains(UmountFlags::MNT_EXPIRE)
+        && umount_flags.intersects(UmountFlags::MNT_DETACH | UmountFlags::MNT_FORCE)
+    {
+        return Err(errno!(
+            EINVAL,
+            "MNT_EXPIRE cannot be combined with MNT_DETACH or MNT_FORCE"
+        ));
+    }
 
     super::mount::check_mount_api_capability(ctx)?;
 
