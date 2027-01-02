@@ -21,15 +21,33 @@ pub(super) fn sys_sigaltstack(
 
     let sp = user_ctx.stack_pointer();
 
-    if old_sig_stack_addr != 0 {
-        let stack = get_old_stack(ctx, sp)?;
-        ctx.user_space()
-            .write_val::<stack_t>(old_sig_stack_addr, &stack)?;
-    }
+    let old_stack = if old_sig_stack_addr != 0 {
+        Some(get_old_stack(ctx, sp)?)
+    } else {
+        None
+    };
 
-    if sig_stack_addr != 0 {
+    let prev_stack = if sig_stack_addr != 0 {
+        let saved = {
+            let s = ctx.thread_local.sig_stack().borrow();
+            (s.base(), s.flags(), s.size())
+        };
         let stack = ctx.user_space().read_val::<stack_t>(sig_stack_addr)?;
         set_new_stack(stack, ctx, sp)?;
+        Some(saved)
+    } else {
+        None
+    };
+
+    if let Some(old_stack) = old_stack
+        && let Err(err) = ctx
+            .user_space()
+            .write_val::<stack_t>(old_sig_stack_addr, &old_stack)
+    {
+        if let Some((base, flags, size)) = prev_stack {
+            *ctx.thread_local.sig_stack().borrow_mut() = SigStack::new(base, flags, size);
+        }
+        return Err(err.into());
     }
 
     Ok(SyscallReturn::Return(0))
