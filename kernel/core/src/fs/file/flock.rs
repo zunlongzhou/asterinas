@@ -4,7 +4,7 @@ use core::ptr;
 
 use ostd::sync::{WaitQueue, Waiter, Waker};
 
-use super::{FileLike, InodeHandle};
+use super::FileLike;
 use crate::prelude::*;
 
 /// Represents a file lock (FLOCK) with an owner and type.
@@ -44,6 +44,17 @@ impl FlockItem {
     /// Checks if this lock has the same owner as another lock.
     pub(crate) fn same_owner_with(&self, other: &Self) -> bool {
         self.lock.owner.ptr_eq(&other.lock.owner)
+    }
+
+    /// Returns whether this lock is owned by the given open file description.
+    pub(crate) fn is_owned_by(&self, req_owner: &dyn FileLike) -> bool {
+        let Some(owner) = self.owner() else {
+            return false;
+        };
+        ptr::addr_eq(
+            Arc::as_ptr(&owner).cast::<()>(),
+            ptr::from_ref(req_owner).cast::<()>(),
+        )
     }
 
     /// Returns true if this lock conflicts with another lock.
@@ -161,22 +172,28 @@ impl FlockList {
     /// If the owner is valid, the lock is removed from the list and all threads waiting for the lock are woken.
     /// The function does nothing if the owner is not found in the list.
     /// The function is called when the file is closed or the lock is released.
-    pub(crate) fn unlock(&self, req_owner: &InodeHandle) {
-        debug!("unlock with owner: {:?}", req_owner as *const InodeHandle);
+    pub(crate) fn unlock(&self, req_owner: &dyn FileLike) {
+        debug!("unlock with owner: {:?}", req_owner as *const dyn FileLike);
         let mut list = self.inner.lock();
         list.retain(|lock| {
-            if let Some(owner) = lock.owner() {
-                if ptr::eq(
-                    Arc::as_ptr(&owner) as *const InodeHandle,
-                    req_owner as *const InodeHandle,
-                ) {
-                    lock.wake_all(); // Wake all threads waiting for this lock.
-                    false // Remove lock from the list.
-                } else {
-                    true // Keep lock in the list.
-                }
+            if lock.owner().is_none() || lock.is_owned_by(req_owner) {
+                lock.wake_all();
+                false
             } else {
-                false // Remove lock if the owner is no longer valid.
+                true
+            }
+        });
+    }
+
+    /// Removes any locks whose owners have been dropped and wakes waiting threads.
+    pub(crate) fn unlock_dead_owners(&self) {
+        let mut list = self.inner.lock();
+        list.retain(|lock| {
+            if lock.owner().is_some() {
+                true
+            } else {
+                lock.wake_all();
+                false
             }
         });
     }

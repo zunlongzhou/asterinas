@@ -2,9 +2,13 @@
 
 use super::SyscallReturn;
 use crate::{
-    fs::file::{
-        file_table::{RawFileDesc, get_file_fast},
-        flock::{FlockItem, FlockType},
+    fs::{
+        file::{
+            StatusFlags,
+            file_table::{RawFileDesc, get_file_fast},
+            flock::{FlockItem, FlockType},
+        },
+        vfs::inode_ext::InodeExt,
     },
     prelude::*,
 };
@@ -14,17 +18,25 @@ pub(super) fn sys_flock(raw_fd: RawFileDesc, ops: i32, ctx: &Context) -> Result<
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
-    let inode_file = file.as_inode_handle_or_err()?;
+    if file.status_flags().contains(StatusFlags::O_PATH) {
+        return Err(errno!(EBADF, "the file is opened as a path"));
+    }
+
     let ops: FlockOps = FlockOps::from_i32(ops)?;
     if ops.contains(FlockOps::LOCK_UN) {
-        inode_file.unlock_flock()?;
+        if let Some(flock_list) = file
+            .path()
+            .inode()
+            .fs_lock_context()
+            .map(|c| c.flock_list())
+        {
+            flock_list.unlock(&**file);
+        }
     } else {
         let is_nonblocking = ops.contains(FlockOps::LOCK_NB);
-        let flock = {
-            let type_ = FlockType::from(ops);
-            FlockItem::new(&file, type_)
-        };
-        inode_file.set_flock(flock, is_nonblocking)?;
+        let flock = FlockItem::new(&file, FlockType::from(ops));
+        let flock_list = file.path().inode().fs_lock_context_or_init().flock_list();
+        flock_list.set_lock(flock, is_nonblocking)?;
     }
     Ok(SyscallReturn::Return(0))
 }

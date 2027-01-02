@@ -7,7 +7,7 @@ use core::sync::atomic::Ordering;
 use super::{AccessMode, AtomicStatusFlags, FileLike, StatusFlags, file_handle::StatusFlagsUpdate};
 use crate::{
     events::{IoEvents, Observer},
-    fs::vfs::{notify, path::Path},
+    fs::vfs::{inode_ext::InodeExt, notify, path::Path},
     prelude::*,
     process::{
         self, Pid, Process, Uid,
@@ -92,6 +92,9 @@ impl FileCommon {
 impl Drop for FileCommon {
     fn drop(&mut self) {
         notify::on_close(self);
+        if let Some(flock_list) = self.path.inode().fs_lock_context().map(|c| c.flock_list()) {
+            flock_list.unlock_dead_owners();
+        }
     }
 }
 

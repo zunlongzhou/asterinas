@@ -6,7 +6,7 @@ use core::fmt::Display;
 
 use super::{
     AccessMode, CreationFlags, FileCommon, FileLike, InodeType, MappableObject,
-    SettableStatusFlags, StatusFlags, SyncMode, file_table::FdFlags, flock::FlockItem,
+    SettableStatusFlags, StatusFlags, SyncMode, file_table::FdFlags,
 };
 use crate::{
     events::IoEvents,
@@ -279,32 +279,6 @@ impl InodeHandle {
         {
             range_lock_list.unlock(lock);
         }
-    }
-
-    pub(crate) fn set_flock(&self, lock: FlockItem, is_nonblocking: bool) -> Result<()> {
-        if self.status_flags().contains(StatusFlags::O_PATH) {
-            return Err(errno!(EBADF, "the file is opened as a path"));
-        }
-
-        let flock_list = self.path().inode().fs_lock_context_or_init().flock_list();
-        flock_list.set_lock(lock, is_nonblocking)
-    }
-
-    pub(crate) fn unlock_flock(&self) -> Result<()> {
-        if self.status_flags().contains(StatusFlags::O_PATH) {
-            return Err(errno!(EBADF, "the file is opened as a path"));
-        }
-
-        if let Some(flock_list) = self
-            .path()
-            .inode()
-            .fs_lock_context()
-            .map(|c| c.flock_list())
-        {
-            flock_list.unlock(self);
-        }
-
-        Ok(())
     }
 
     pub(crate) fn downcast_open_file<T: 'static>(&self) -> Result<Option<&T>> {
@@ -643,12 +617,6 @@ impl FileLike for InodeHandle {
         };
 
         result.and(history)
-    }
-}
-
-impl Drop for InodeHandle {
-    fn drop(&mut self) {
-        let _ = self.unlock_flock();
     }
 }
 
