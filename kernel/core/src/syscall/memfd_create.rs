@@ -7,7 +7,7 @@ use crate::{
             InodeHandle,
             file_table::{FdFlags, FileTableInsert},
         },
-        ramfs::memfd::{MAX_MEMFD_NAME_LEN, MemfdFlags, MemfdInodeHandle},
+        ramfs::memfd::{MAX_MEMFD_NAME_LEN, MFD_HUGE_MASK, MemfdFlags, MemfdInodeHandle},
     },
     prelude::*,
 };
@@ -30,7 +30,11 @@ pub(super) fn sys_memfd_create(
     debug!("sys_memfd_create: name = {:?}, flags = {}", name, flags);
 
     let fd = {
-        let memfd_flags = MemfdFlags::from_bits(flags).ok_or(Errno::EINVAL)?;
+        let huge_bits = flags & MFD_HUGE_MASK;
+        let memfd_flags = MemfdFlags::from_bits(flags & !MFD_HUGE_MASK).ok_or(Errno::EINVAL)?;
+        if huge_bits != 0 && !memfd_flags.contains(MemfdFlags::MFD_HUGETLB) {
+            return Err(errno!(EINVAL, "huge page size bits require MFD_HUGETLB"));
+        }
         let fd_flags = if memfd_flags.contains(MemfdFlags::MFD_CLOEXEC) {
             FdFlags::CLOEXEC
         } else {

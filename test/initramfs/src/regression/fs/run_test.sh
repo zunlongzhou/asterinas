@@ -139,3 +139,4 @@ fi
 ./tmpfile/tmpfile
 
 ./utimensat/utimensat
+./pseudofs/memfd_hugetlb

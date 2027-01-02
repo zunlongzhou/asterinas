@@ -345,6 +345,9 @@ bitflags! {
     }
 }
 
+pub(crate) const MFD_HUGE_SHIFT: u32 = 26;
+pub(crate) const MFD_HUGE_MASK: u32 = 0x3f << MFD_HUGE_SHIFT;
+
 bitflags! {
     #[derive(Clone, Copy, Debug)]
     pub(crate) struct FileSeals: u32 {
