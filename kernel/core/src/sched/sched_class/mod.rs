@@ -5,7 +5,11 @@
 #![warn(unused)]
 
 use alloc::{boxed::Box, sync::Arc};
-use core::{fmt, ops::Bound, sync::atomic::Ordering};
+use core::{
+    fmt,
+    ops::Bound,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use ostd::{
     arch::read_tsc as sched_clock,
@@ -148,6 +152,7 @@ pub(crate) struct SchedAttr {
     last_cpu: AtomicCpuId,
     real_time: real_time::RealTimeAttr,
     fair: fair::FairAttr,
+    reset_on_fork: AtomicBool,
 }
 
 impl SchedAttr {
@@ -167,6 +172,37 @@ impl SchedAttr {
                 SchedPolicy::Fair(nice) => nice,
                 _ => Nice::default(),
             }),
+            reset_on_fork: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn reset_on_fork(&self) -> bool {
+        self.reset_on_fork.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_policy_with_flags(&self, policy: SchedPolicy, reset_on_fork: bool) {
+        self.policy.update(|current| {
+            *current = policy;
+            self.reset_on_fork.store(reset_on_fork, Ordering::Release);
+            match *current {
+                SchedPolicy::RealTime { rt_prio, rt_policy } => {
+                    self.real_time.update(rt_prio.get(), rt_policy);
+                }
+                SchedPolicy::Fair(nice) => self.fair.update(nice),
+                _ => {}
+            }
+        });
+    }
+
+    pub(crate) fn forked_child_policy(&self) -> SchedPolicy {
+        let policy = self.policy.get();
+        if !self.reset_on_fork() {
+            return policy;
+        }
+        match policy {
+            SchedPolicy::RealTime { .. } => SchedPolicy::Fair(Nice::default()),
+            SchedPolicy::Fair(nice) if i8::from(nice) < 0 => SchedPolicy::Fair(Nice::default()),
+            other => other,
         }
     }
 

@@ -41,6 +41,8 @@ pub(super) struct LinuxSchedAttr {
     pub(super) sched_util_max: u32,
 }
 
+pub(super) const SCHED_FLAG_RESET_ON_FORK: u64 = 0x01;
+
 // Reference: <https://elixir.bootlin.com/linux/v6.17.7/source/include/uapi/linux/sched/types.h#L7>
 const SCHED_ATTR_SIZE_VER0: u32 = 48;
 // Reference: <https://elixir.bootlin.com/linux/v6.17.7/source/include/uapi/linux/sched/types.h#L8>
@@ -164,7 +166,9 @@ pub(super) fn read_linux_sched_attr_from_user(
     // If `attr.size` is modified concurrently, we should use the original size.
     attr.size = user_size;
 
-    // TODO: Check whether `sched_flags` is valid.
+    if (attr.sched_flags & !SCHED_FLAG_RESET_ON_FORK) != 0 {
+        return Err(errno!(EINVAL, "invalid or unsupported sched_flags"));
+    }
 
     Ok(attr)
 }
@@ -228,10 +232,14 @@ pub(super) fn sys_sched_getattr(
         return Err(errno!(EINVAL, "invalid flags"));
     }
 
-    let policy = access_sched_attr_with(tid, ctx, |attr| Ok(attr.policy()))?;
-    let attr: LinuxSchedAttr = policy
+    let (policy, reset_on_fork) =
+        access_sched_attr_with(tid, ctx, |attr| Ok((attr.policy(), attr.reset_on_fork())))?;
+    let mut attr: LinuxSchedAttr = policy
         .try_into()
         .expect("all user-visible scheduling attributes should be valid");
+    if reset_on_fork {
+        attr.sched_flags |= SCHED_FLAG_RESET_ON_FORK;
+    }
     write_linux_sched_attr_to_user(attr, addr, user_size, ctx)?;
 
     Ok(SyscallReturn::Return(0))

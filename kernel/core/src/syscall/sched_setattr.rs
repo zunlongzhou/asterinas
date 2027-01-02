@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use super::{SyscallReturn, sched_getattr::read_linux_sched_attr_from_user};
+use super::{
+    SyscallReturn,
+    sched_getattr::{SCHED_FLAG_RESET_ON_FORK, read_linux_sched_attr_from_user},
+};
 use crate::{
     prelude::*,
     process::{
@@ -26,11 +29,12 @@ pub(super) fn sys_sched_setattr(
         return Err(errno!(EINVAL, "invalid flags"));
     }
 
-    let attr = read_linux_sched_attr_from_user(addr, ctx)?;
-    let policy = SchedPolicy::try_from(attr)?;
+    let linux_attr = read_linux_sched_attr_from_user(addr, ctx)?;
+    let reset_on_fork = (linux_attr.sched_flags & SCHED_FLAG_RESET_ON_FORK) != 0;
+    let policy = SchedPolicy::try_from(linux_attr)?;
     check_sched_policy_permission(policy, ctx)?;
     update_sched_attr_with(tid, ctx, |attr| {
-        attr.set_policy(policy);
+        attr.set_policy_with_flags(policy, reset_on_fork);
         Ok(())
     })?;
 

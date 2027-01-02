@@ -441,6 +441,7 @@ fn clone_child_task(
             Credentials::new_from(&credentials)
         };
 
+        let child_sched_policy = ctx.thread.sched_attr().forked_child_policy();
         let mut thread_builder = PosixThreadBuilder::new(
             child_tid,
             thread_name,
@@ -449,6 +450,7 @@ fn clone_child_task(
             child_vmar,
         )
         .process(posix_thread.weak_process().clone())
+        .sched_policy(child_sched_policy)
         .sig_mask(sig_mask)
         .file_table(child_file_table)
         .fs(child_fs)
@@ -568,6 +570,7 @@ fn clone_child_process(
     let child = {
         let child_vmar_arc = child_vmar.clone_arc();
 
+        let child_sched_policy = ctx.thread.sched_attr().forked_child_policy();
         let mut child_thread_builder = {
             // Inherit the parent's thread name
             let child_thread_name = *ctx.posix_thread.thread_name().lock();
@@ -584,6 +587,7 @@ fn clone_child_process(
                 credentials,
                 child_vmar,
             )
+            .sched_policy(child_sched_policy)
             .sig_mask(child_sig_mask)
             .file_table(child_file_table)
             .fs(child_fs)

@@ -110,6 +110,11 @@ impl PosixThreadBuilder {
         self
     }
 
+    pub(crate) fn sched_policy(mut self, sched_policy: SchedPolicy) -> Self {
+        self.sched_policy = sched_policy;
+        self
+    }
+
     pub(crate) fn fpu_context(self, fpu_context: FpuContext) -> Self {
         Self {
             supp_user_context: self.supp_user_context.with_fpu_context(fpu_context),

@@ -89,3 +89,4 @@ fi
 ./pidfd_getfd
 ./set_tid_address
 ./wait4
+./sched/sched_setattr_flags
