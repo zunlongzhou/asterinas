@@ -62,6 +62,43 @@ impl InodeHandle {
             // object itself".
             // Reference: <https://man7.org/linux/man-pages/man2/openat.2.html>
             inode.check_permission(access_mode.into())?;
+
+            if status_flags.contains(StatusFlags::O_NOATIME) {
+                let Some(task) = ostd::task::Task::current() else {
+                    return Err(errno!(
+                        EPERM,
+                        "O_NOATIME requires file ownership or CAP_FOWNER"
+                    ));
+                };
+                let Some(posix_thread) =
+                    crate::process::posix_thread::AsPosixThread::as_posix_thread(&*task)
+                else {
+                    return Err(errno!(
+                        EPERM,
+                        "O_NOATIME requires file ownership or CAP_FOWNER"
+                    ));
+                };
+                let fsuid = posix_thread.credentials().fsuid();
+                if inode.metadata()?.uid != fsuid {
+                    let Some(thread_local) = task.as_thread_local() else {
+                        return Err(errno!(
+                            EPERM,
+                            "O_NOATIME requires file ownership or CAP_FOWNER"
+                        ));
+                    };
+                    let user_ns = thread_local.borrow_user_ns();
+                    crate::security::lsm::hooks::on_capable(
+                        crate::security::lsm::hooks::CapableContext::new(
+                            user_ns.as_ref(),
+                            posix_thread,
+                            crate::process::credentials::capabilities::CapSet::FOWNER,
+                        ),
+                    )
+                    .map_err(|_| {
+                        errno!(EPERM, "O_NOATIME requires file ownership or CAP_FOWNER")
+                    })?;
+                }
+            }
         }
 
         Self::new_unchecked_access(path, access_mode, status_flags)
