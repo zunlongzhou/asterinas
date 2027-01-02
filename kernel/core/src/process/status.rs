@@ -21,6 +21,7 @@ use crate::process::{WaitOptions, signal::sig_num::SigNum};
 pub(crate) struct ProcessStatus {
     is_zombie: AtomicBool,
     is_vfork_child: AtomicBool,
+    has_executed: AtomicBool,
     exit_code: AtomicU32,
     stop_status: StopStatus,
 }
@@ -30,6 +31,7 @@ impl Default for ProcessStatus {
         Self {
             is_zombie: AtomicBool::new(false),
             is_vfork_child: AtomicBool::new(false),
+            has_executed: AtomicBool::new(false),
             exit_code: AtomicU32::new(0),
             stop_status: StopStatus::new(),
         }
@@ -38,6 +40,16 @@ impl Default for ProcessStatus {
 
 impl ProcessStatus {
     /// Returns whether the process is a zombie process.
+    /// Returns whether the process has executed a new program via `execve`.
+    pub(crate) fn has_executed(&self) -> bool {
+        self.has_executed.load(Ordering::Acquire)
+    }
+
+    /// Marks the process as having executed a new program via `execve`.
+    pub(in crate::process) fn set_executed(&self) {
+        self.has_executed.store(true, Ordering::Release);
+    }
+
     pub(crate) fn is_zombie(&self) -> bool {
         // Use the `Acquire` memory order to make the exit code visible.
         self.is_zombie.load(Ordering::Acquire)

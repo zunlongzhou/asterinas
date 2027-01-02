@@ -236,6 +236,7 @@ fn do_execve_no_return(
     *thread_local.sig_stack().borrow_mut() = SigStack::default();
     // Restore the process exit signal to SIGCHLD.
     process.set_exit_signal(SIGCHLD);
+    process.status().set_executed();
 
     Ok(())
 }

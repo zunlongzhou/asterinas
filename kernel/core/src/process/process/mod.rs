@@ -482,18 +482,34 @@ impl Process {
             // There is no need to check if the session is the same in this case.
             None
         } else if self.pid == process.parent().pid() {
-            // FIXME: If the child process has called `execve`, we should fail with `EACCESS`.
-
             // Immediately release the `self.process_group` lock to avoid deadlocks. Race
             // conditions don't matter because this is used for comparison purposes only.
-            Some(
-                self.process_group
-                    .lock()
-                    .as_ref()
-                    .unwrap()
-                    .session()
-                    .clone(),
-            )
+            let parent_session = self
+                .process_group
+                .lock()
+                .as_ref()
+                .unwrap()
+                .session()
+                .clone();
+
+            let child_session_sid = process
+                .process_group
+                .lock()
+                .as_ref()
+                .unwrap()
+                .session()
+                .sid();
+            if child_session_sid != parent_session.sid() {
+                return Err(errno!(EPERM, "the child process is in a different session"));
+            }
+            if process.status().has_executed() {
+                return Err(errno!(
+                    EACCES,
+                    "cannot change the PGID of a child process after execve"
+                ));
+            }
+
+            Some(parent_session)
         } else {
             return Err(errno!(
                 ESRCH,
