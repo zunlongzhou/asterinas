@@ -43,12 +43,9 @@ pub(super) fn sys_clone3(
         "clone args addr = 0x{:x}, size = 0x{:x}",
         clong_args_addr, size
     );
-    if size != size_of::<Clone3Args>() {
-        return Err(errno!(EINVAL, "invalid size"));
-    }
 
     let clone_args = {
-        let args: Clone3Args = ctx.user_space().read_val(clong_args_addr)?;
+        let args = read_clone3_args(clong_args_addr, size, ctx)?;
         debug!("clone3 args = {:x?}", args);
         CloneArgs::try_from(args)?
     };
@@ -86,6 +83,40 @@ struct Clone3Args {
     cgroup: u64,
 }
 
+const CLONE_ARGS_SIZE_VER0: usize = 64;
+
+fn read_clone3_args(addr: Vaddr, size: usize, ctx: &Context) -> Result<Clone3Args> {
+    if size > PAGE_SIZE {
+        return Err(errno!(E2BIG, "clone3 args size exceeds PAGE_SIZE"));
+    }
+    if size < CLONE_ARGS_SIZE_VER0 {
+        return Err(errno!(EINVAL, "clone3 args size is smaller than VER0"));
+    }
+
+    let user_space = ctx.user_space();
+    let mut buf = [0u8; size_of::<Clone3Args>()];
+    let copy_len = size.min(size_of::<Clone3Args>());
+    user_space.read_bytes(addr, &mut buf[..copy_len])?;
+
+    if size > size_of::<Clone3Args>() {
+        let mut offset = size_of::<Clone3Args>();
+        let mut chunk = [0u8; 64];
+        while offset < size {
+            let chunk_len = (size - offset).min(chunk.len());
+            let tail_addr = addr
+                .checked_add(offset)
+                .ok_or_else(|| errno!(EFAULT, "clone3 args address overflow"))?;
+            user_space.read_bytes(tail_addr, &mut chunk[..chunk_len])?;
+            if chunk[..chunk_len].iter().any(|&b| b != 0) {
+                return Err(errno!(E2BIG, "non-zero trailing bytes in clone3 args"));
+            }
+            offset += chunk_len;
+        }
+    }
+
+    Ok(Clone3Args::from_bytes(&buf))
+}
+
 impl TryFrom<Clone3Args> for CloneArgs {
     type Error = Error;
 
@@ -101,7 +132,9 @@ impl TryFrom<Clone3Args> for CloneArgs {
         // This checks arguments only for the `clone3()` system call.
         // Reference: <https://elixir.bootlin.com/linux/v6.16.9/source/kernel/fork.c#L2843-L2869>.
 
-        let flags = CloneFlags::from_bits(value.flags as u32)
+        let raw_flags =
+            u32::try_from(value.flags).map_err(|_| errno!(EINVAL, "invalid clone flags"))?;
+        let flags = CloneFlags::from_bits(raw_flags)
             .ok_or_else(|| errno!(EINVAL, "invalid clone flags"))?;
         let exit_signal = if value.exit_signal == 0 {
             None

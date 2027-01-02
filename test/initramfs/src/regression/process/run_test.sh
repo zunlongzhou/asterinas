@@ -89,3 +89,4 @@ fi
 ./pidfd_getfd
 ./set_tid_address
 ./wait4
+./clone3/clone3_args_abi
