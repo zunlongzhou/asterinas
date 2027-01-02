@@ -7,6 +7,7 @@ use crate::{
     prelude::*,
     process::{UserNamespace, credentials::capabilities::CapSet, posix_thread::AsPosixThread},
     security::lsm::hooks as lsm_hooks,
+    thread::AsThread,
 };
 
 pub(super) fn sys_ioprio_set(
@@ -21,12 +22,14 @@ pub(super) fn sys_ioprio_set(
 
     let ioprio_who = IoPrioWho::from_which_and_who(which, who, ctx)?;
 
-    match ioprio_who {
-        IoPrioWho::Thread(thread) => {
-            let target = thread.as_posix_thread().unwrap();
+    let set_threads = |threads: &[Arc<crate::thread::Thread>]| -> Result<()> {
+        if threads.is_empty() {
+            return Err(errno!(ESRCH));
+        }
+        let caller_credentials = ctx.posix_thread.credentials();
+        for thread in threads {
+            let target = thread.as_posix_thread().ok_or_else(|| errno!(ESRCH))?;
             let target_uid = target.credentials().ruid();
-            let caller_credentials = ctx.posix_thread.credentials();
-
             if target_uid != caller_credentials.euid() && target_uid != caller_credentials.ruid() {
                 lsm_hooks::on_capable(lsm_hooks::CapableContext::new(
                     UserNamespace::get_init_singleton().as_ref(),
@@ -34,18 +37,38 @@ pub(super) fn sys_ioprio_set(
                     CapSet::SYS_NICE,
                 ))?;
             }
+        }
+        for thread in threads {
+            thread
+                .as_posix_thread()
+                .ok_or_else(|| errno!(ESRCH))?
+                .io_priority()
+                .store(ioprio, Ordering::Relaxed);
+        }
+        Ok(())
+    };
 
-            target.io_priority().store(ioprio, Ordering::Relaxed);
-
+    match ioprio_who {
+        IoPrioWho::Thread(thread) => {
+            set_threads(&[thread])?;
             Ok(SyscallReturn::Return(0))
         }
-        IoPrioWho::ProcessGroup(_) => {
-            // TODO: Implement process group support
-            Err(errno!(EINVAL))
+        IoPrioWho::ProcessGroup(pgrp) => {
+            let procs: Vec<_> = pgrp.lock().iter().collect();
+            let mut threads = Vec::new();
+            for proc_ in procs {
+                for task in proc_.tasks().lock().as_slice() {
+                    if let Some(thread) = task.as_thread() {
+                        threads.push(thread.clone());
+                    }
+                }
+            }
+            set_threads(&threads)?;
+            Ok(SyscallReturn::Return(0))
         }
-        IoPrioWho::User(_) => {
-            // TODO: Implement user support
-            Err(errno!(EINVAL))
+        IoPrioWho::User(threads) => {
+            set_threads(&threads)?;
+            Ok(SyscallReturn::Return(0))
         }
     }
 }
