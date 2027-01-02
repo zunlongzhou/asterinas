@@ -18,6 +18,15 @@ pub(super) struct IpcIds<T> {
 }
 
 impl<T> IpcIds<T> {
+    /// Calls `op` on the live objects map under a read lock.
+    pub(super) fn with_objects<R, F>(&self, op: F) -> R
+    where
+        F: FnOnce(&BTreeMap<IpcId, T>) -> R,
+    {
+        let objects = self.objects.read();
+        op(&objects)
+    }
+
     /// Creates an IPC ID table with IDs in `1..=max_id`.
     pub(super) fn new(max_id: IpcId) -> Self {
         let mut id_allocator = IdAlloc::with_capacity(max_id.get() as usize + 1);

@@ -90,6 +90,16 @@ impl IpcNamespace {
         Ok(Self::new(owner))
     }
 
+    /// Returns `(active_sets, total_semaphores, highest_id)` across all active semaphore sets.
+    pub(crate) fn sem_info_stats(&self) -> (usize, usize, u32) {
+        self.sem_ids.with_objects(|objects| {
+            let count = objects.len();
+            let total_sems: usize = objects.values().map(|s| s.num_sems()).sum();
+            let max_id = objects.keys().next_back().map_or(0, |id| id.get());
+            (count, total_sems, max_id)
+        })
+    }
+
     /// Calls `op` with the semaphore set identified by `semid`.
     pub(crate) fn with_sem_set<T, F>(
         &self,

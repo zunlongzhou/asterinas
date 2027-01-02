@@ -21,14 +21,12 @@ pub(crate) const SEMMNI: usize = 32000;
 /// Maximum number of semaphores per semaphore ID.
 pub(crate) const SEMMSL: usize = 32000;
 /// Maximum number of semaphores in all semaphore sets.
-#[expect(dead_code)]
 pub(crate) const SEMMNS: usize = SEMMNI * SEMMSL;
 /// Maximum number of operations for semop.
 pub(crate) const SEMOPM: usize = 500;
 /// Maximum semaphore value.
 pub(crate) const SEMVMX: i32 = 32767;
 /// Maximum value that can be recorded for semaphore adjustment (SEM_UNDO).
-#[expect(dead_code)]
 pub(crate) const SEMAEM: i32 = SEMVMX;
 
 #[derive(Debug)]

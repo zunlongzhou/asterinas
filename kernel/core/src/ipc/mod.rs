@@ -45,6 +45,7 @@ pub(crate) enum IpcControlCmd {
     IPC_RMID = 0,
     // IPC_SET = 1,
     IPC_STAT = 2,
+    IPC_INFO = 3,
 
     SEM_GETPID = 11,
     SEM_GETVAL = 12,
@@ -53,6 +54,7 @@ pub(crate) enum IpcControlCmd {
     SEM_GETZCNT = 15,
     SEM_SETVAL = 16,
     // SEM_SETALL = 17,
+    SEM_INFO = 19,
 }
 
 #[derive(Debug)]

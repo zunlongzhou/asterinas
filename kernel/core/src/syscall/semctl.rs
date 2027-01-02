@@ -6,11 +6,30 @@ use super::SyscallReturn;
 use crate::{
     ipc::{
         IpcControlCmd, IpcId,
-        semaphore::system_v::{PermissionMode, sem::Semaphore},
+        semaphore::system_v::{
+            PermissionMode,
+            sem::Semaphore,
+            sem_set::{SEMAEM, SEMMNI, SEMMNS, SEMMSL, SEMOPM, SEMVMX},
+        },
     },
     prelude::*,
     process::Pid,
 };
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod)]
+struct CSemInfo {
+    semmap: i32,
+    semmni: i32,
+    semmns: i32,
+    semmnu: i32,
+    semmsl: i32,
+    semopm: i32,
+    semume: i32,
+    semusz: i32,
+    semvmx: i32,
+    semaem: i32,
+}
 
 pub(super) fn sys_semctl(
     semid: i32,
@@ -19,10 +38,39 @@ pub(super) fn sys_semctl(
     arg: Vaddr,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    let cmd = IpcControlCmd::try_from(op)?;
+
+    if matches!(cmd, IpcControlCmd::IPC_INFO | IpcControlCmd::SEM_INFO) {
+        let ns_proxy = ctx.thread_local.borrow_ns_proxy();
+        let ipc_ns = ns_proxy.ipc_ns();
+        let (active_sets, total_sems, max_id) = ipc_ns.sem_info_stats();
+        let info = CSemInfo {
+            semmap: SEMMNS as i32,
+            semmni: SEMMNI as i32,
+            semmns: SEMMNS as i32,
+            semmnu: SEMMNS as i32,
+            semmsl: SEMMSL as i32,
+            semopm: SEMOPM as i32,
+            semume: SEMOPM as i32,
+            semusz: if matches!(cmd, IpcControlCmd::SEM_INFO) {
+                active_sets as i32
+            } else {
+                20
+            },
+            semvmx: SEMVMX,
+            semaem: if matches!(cmd, IpcControlCmd::SEM_INFO) {
+                total_sems as i32
+            } else {
+                SEMAEM
+            },
+        };
+        ctx.user_space().write_val(arg, &info)?;
+        return Ok(SyscallReturn::Return(max_id as isize));
+    }
+
     let Ok(semid) = IpcId::try_from(semid.cast_unsigned()) else {
         return Err(errno!(EINVAL, "non-positive semaphore IDs are invalid"));
     };
-    let cmd = IpcControlCmd::try_from(op)?;
 
     debug!(
         "semctl: semid = {:?}, semnum = {}, cmd = {:?}, arg = {:x}",
@@ -42,6 +90,7 @@ pub(super) fn sys_semctl(
                 Ok(ctx.user_space().write_val(arg as Vaddr, &semid_ds)?)
             })?;
         }
+        IpcControlCmd::IPC_INFO | IpcControlCmd::SEM_INFO => unreachable!(),
         IpcControlCmd::SEM_GETPID => {
             fn sem_pid(sem: &Semaphore) -> Pid {
                 sem.latest_modified_pid()

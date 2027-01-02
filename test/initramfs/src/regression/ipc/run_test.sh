@@ -13,3 +13,4 @@ set -e
 ./sem/sem
 
 ./shm/posix_shm
+./sem/sem_ipc_info
