@@ -4,7 +4,7 @@ use super::SyscallReturn;
 use crate::{
     dispatch_ioctl,
     fs::file::{
-        FileLike,
+        FileLike, StatusFlags,
         file_table::{FdFlags, RawFileDesc, WithFileTable, get_file_fast},
     },
     prelude::*,
@@ -22,6 +22,14 @@ pub(super) fn sys_ioctl(
     debug!("raw_fd = {}, raw_ioctl = {:#x?}", raw_fd, raw_ioctl,);
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
+    let is_opath = file_table.read_with(|inner| {
+        inner
+            .get_file(raw_fd.try_into()?)
+            .map(|f| f.status_flags().contains(StatusFlags::O_PATH))
+    })?;
+    if is_opath {
+        return Err(errno!(EBADF, "the file is opened as a path"));
+    }
 
     // First, handle the ioctl command that affects the file descriptor.
     if let Some(res) = handle_fd_ioctl(&mut file_table, raw_fd, raw_ioctl) {

@@ -25,6 +25,21 @@ pub(super) fn sys_fcntl(
     let fd = FileDesc::try_from(raw_fd)?;
     let fcntl_cmd = FcntlCmd::try_from(cmd)?;
     debug!("fd = {}, cmd = {:?}, arg = {}", fd, fcntl_cmd, arg);
+    if !matches!(
+        fcntl_cmd,
+        FcntlCmd::F_DUPFD
+            | FcntlCmd::F_DUPFD_CLOEXEC
+            | FcntlCmd::F_GETFD
+            | FcntlCmd::F_SETFD
+            | FcntlCmd::F_GETFL
+    ) {
+        let mut file_table = ctx.thread_local.borrow_file_table_mut();
+        let file = get_file_fast!(&mut file_table, fd);
+        if file.status_flags().contains(StatusFlags::O_PATH) {
+            return Err(errno!(EBADF, "the file is opened as a path"));
+        }
+    }
+
     match fcntl_cmd {
         FcntlCmd::F_DUPFD => handle_dupfd(fd, arg, FdFlags::empty(), ctx),
         FcntlCmd::F_DUPFD_CLOEXEC => handle_dupfd(fd, arg, FdFlags::CLOEXEC, ctx),
