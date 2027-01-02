@@ -9,6 +9,7 @@ use crate::{
             FileLike, StatusFlags, StatusFlagsUpdate,
             file_table::{FdFlags, FileDesc, FileTable, RawFileDesc, WithFileTable, get_file_fast},
         },
+        pipe::PipeHandle,
         ramfs::memfd::{FileSeals, MemfdInodeHandle},
         vfs::range_lock::{FileRange, OFFSET_MAX, RangeLockItem, RangeLockType},
     },
@@ -37,6 +38,8 @@ pub(super) fn sys_fcntl(
         FcntlCmd::F_SETLKW => handle_setlk(fd, arg, false, ctx),
         FcntlCmd::F_GETOWN => handle_getown(fd, ctx),
         FcntlCmd::F_SETOWN => handle_setown(fd, arg, ctx),
+        FcntlCmd::F_SETPIPE_SZ => handle_setpipe_sz(fd, arg, ctx),
+        FcntlCmd::F_GETPIPE_SZ => handle_getpipe_sz(fd, ctx),
         FcntlCmd::F_ADD_SEALS => handle_addseal(fd, arg, ctx),
         FcntlCmd::F_GET_SEALS => handle_getseal(fd, ctx),
     }
@@ -209,6 +212,30 @@ fn handle_setown(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn>
     Ok(SyscallReturn::Return(0))
 }
 
+fn handle_getpipe_sz(fd: FileDesc, ctx: &Context) -> Result<SyscallReturn> {
+    let mut file_table = ctx.thread_local.borrow_file_table_mut();
+    let file = get_file_fast!(&mut file_table, fd);
+    let pipe = file
+        .as_inode_handle_or_err()
+        .ok()
+        .and_then(|h| h.downcast_open_file::<PipeHandle>().ok().flatten())
+        .ok_or_else(|| errno!(EBADF, "not a pipe"))?;
+    Ok(SyscallReturn::Return(pipe.pipe_size() as _))
+}
+
+fn handle_setpipe_sz(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> {
+    let mut file_table = ctx.thread_local.borrow_file_table_mut();
+    let file = get_file_fast!(&mut file_table, fd);
+    let pipe = file
+        .as_inode_handle_or_err()
+        .ok()
+        .and_then(|h| h.downcast_open_file::<PipeHandle>().ok().flatten())
+        .ok_or_else(|| errno!(EBADF, "not a pipe"))?;
+    let size = usize::try_from(arg as u32).map_err(|_| errno!(EINVAL, "invalid pipe size"))?;
+    let new_cap = pipe.set_pipe_size(size)?;
+    Ok(SyscallReturn::Return(new_cap as _))
+}
+
 fn handle_addseal(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> {
     let new_seals =
         FileSeals::from_bits(arg as u32).ok_or_else(|| errno!(EINVAL, "invalid seals"))?;
@@ -244,6 +271,8 @@ enum FcntlCmd {
     F_SETOWN = 8,
     F_GETOWN = 9,
     F_DUPFD_CLOEXEC = 1030,
+    F_SETPIPE_SZ = 1031,
+    F_GETPIPE_SZ = 1032,
     F_ADD_SEALS = 1033,
     F_GET_SEALS = 1034,
 }

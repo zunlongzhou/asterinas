@@ -34,7 +34,9 @@ use crate::{
 ///
 /// Once a handle for a `Pipe` exists, the corresponding pipe object will
 /// not be dropped.
-pub(in crate::fs) struct PipeHandle {
+const MAX_PIPE_BUF_SIZE: usize = 4 * 1024 * 1024;
+
+pub(crate) struct PipeHandle {
     inner: Arc<PipeObj>,
     access_mode: AccessMode,
 }
@@ -60,6 +62,49 @@ impl PipeHandle {
 
     fn bytes_to_read(&self) -> usize {
         self.inner.reader.buffer_len()
+    }
+
+    pub(crate) fn pipe_size(&self) -> usize {
+        self.inner.reader.consumer.lock().capacity()
+    }
+
+    pub(crate) fn set_pipe_size(&self, requested_size: usize) -> Result<usize> {
+        if requested_size > MAX_PIPE_BUF_SIZE {
+            return Err(errno!(EINVAL, "the requested pipe size is too large"));
+        }
+        let new_cap = requested_size.max(PAGE_SIZE).next_power_of_two();
+
+        let mut consumer = self.inner.reader.consumer.lock();
+        let mut producer = self.inner.writer.producer.lock();
+
+        let used = consumer.len();
+        if used > new_cap {
+            return Err(errno!(
+                EBUSY,
+                "cannot shrink pipe below currently buffered bytes"
+            ));
+        }
+
+        let (mut new_prod, new_cons) = RingBuffer::new(new_cap).split();
+        if used > 0 {
+            let mut tmp = vec![0u8; used];
+            consumer
+                .pop_slice(&mut tmp)
+                .ok_or_else(|| errno!(EIO, "failed to drain pipe buffer"))?;
+            new_prod
+                .push_slice(&tmp)
+                .ok_or_else(|| errno!(EIO, "failed to repopulate pipe buffer"))?;
+        }
+        *consumer = new_cons;
+        *producer = new_prod;
+        drop(producer);
+        drop(consumer);
+
+        if new_cap - used >= PIPE_BUF {
+            self.inner.reader.state.notify_read();
+        }
+
+        Ok(new_cap)
     }
 }
 

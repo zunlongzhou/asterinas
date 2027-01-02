@@ -13,3 +13,4 @@ set -e
 ./sem/sem
 
 ./shm/posix_shm
+./pipe/pipe_fcntl_sz
