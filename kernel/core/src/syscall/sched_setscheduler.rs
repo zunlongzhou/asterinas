@@ -29,10 +29,11 @@ pub(super) fn sys_sched_setscheduler(
 
     let policy = attr.try_into()?;
     check_sched_policy_permission(policy, ctx)?;
-    update_sched_attr_with(tid, ctx, |attr| {
+    let prev_attr = update_sched_attr_with(tid, ctx, |attr| {
+        let prev_attr = LinuxSchedAttr::try_from(attr.policy())?;
         attr.set_policy(policy);
-        Ok(())
+        Ok(prev_attr)
     })?;
 
-    Ok(SyscallReturn::Return(0))
+    Ok(SyscallReturn::Return(prev_attr.sched_policy as _))
 }
